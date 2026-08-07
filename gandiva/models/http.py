@@ -29,6 +29,8 @@ class HttpResponseEvidence:
     content_type: str
     error: str | None = None
     certificate_error: bool = False
+    tls_verification_bypassed: bool = False
+    tls_verification_error: str | None = None
     response_body: str = field(default="", repr=False, compare=False)
 
     @property

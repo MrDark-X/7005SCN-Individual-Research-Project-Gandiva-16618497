@@ -9,10 +9,12 @@ from typing import Any
 
 from gandiva.core.target import validate_target
 from gandiva.detections.network import detect_network_findings, summarise_findings
+from gandiva.detections.tls import detect_tls_findings, discover_tls_endpoints
 from gandiva.detections.web import detect_web_findings, discover_web_endpoints
 from gandiva.integrations.http_client import HttpClient, HttpClientConfig
 from gandiva.integrations.nmap_parser import parse_nmap_xml
 from gandiva.integrations.nmap_runner import NmapRunner
+from gandiva.integrations.tls_client import TlsClient, TlsClientConfig
 
 LOGGER = logging.getLogger(__name__)
 
@@ -26,8 +28,11 @@ def discover_target(
     http_read_timeout: float = 10.0,
     http_follow_redirects: bool = True,
     http_user_agent: str = "Project-Gandiva/0.3",
+    allow_untrusted_tls: bool = False,
+    tls_timeout: float = 5.0,
+    tls_expiry_warning_days: int = 30,
 ) -> dict[str, Any]:
-    """Run Nmap and HTTP assessment, persist evidence, and return the report."""
+    """Run Nmap, HTTP, and TLS assessment and persist the unified report."""
     validated = validate_target(target)
     xml_text = NmapRunner(timeout=timeout).run(validated.hostname)
 
@@ -61,6 +66,7 @@ def discover_target(
             read_timeout=http_read_timeout,
             follow_redirects=http_follow_redirects,
             user_agent=http_user_agent,
+            allow_untrusted_tls=allow_untrusted_tls,
         )
     )
     http_evidence = [
@@ -68,10 +74,20 @@ def discover_target(
         for endpoint in discover_web_endpoints(result)
     ]
     web_findings = detect_web_findings(http_evidence)
-    findings = [*network_findings, *web_findings]
+    tls_client = TlsClient(TlsClientConfig(timeout=tls_timeout))
+    tls_evidence = [
+        tls_client.assess(endpoint) for endpoint in discover_tls_endpoints(result)
+    ]
+    tls_findings = detect_tls_findings(
+        tls_evidence, expiry_warning_days=tls_expiry_warning_days
+    )
+    findings = [*network_findings, *web_findings, *tls_findings]
     severity_counts = summarise_findings(findings)
     result["http_assessments"] = [
         assessment.to_dict() for assessment in http_evidence
+    ]
+    result["tls_assessments"] = [
+        assessment.to_dict() for assessment in tls_evidence
     ]
     result["findings"] = findings
     result["summary"] = {

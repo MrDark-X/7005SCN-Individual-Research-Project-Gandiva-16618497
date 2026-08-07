@@ -1,6 +1,6 @@
 """Bounded HTTP communication for Nmap-discovered web services."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import http.client
 import logging
 import socket
@@ -24,6 +24,7 @@ class HttpClientConfig:
     read_timeout: float = 10.0
     follow_redirects: bool = True
     user_agent: str = DEFAULT_USER_AGENT
+    allow_untrusted_tls: bool = False
 
     def validate(self) -> None:
         """Validate configuration before network activity."""
@@ -51,10 +52,39 @@ class HttpClient:
         try:
             return self._request(target, port, scheme, url)
         except ssl.SSLCertVerificationError as exc:
-            LOGGER.warning("TLS certificate verification failed for %s: %s", url, exc)
+            verification_error = f"TLS certificate verification failed: {exc}"
+            LOGGER.warning("%s: %s", url, verification_error)
+            if self.config.allow_untrusted_tls and scheme == "https":
+                LOGGER.warning(
+                    "Retrying %s without certificate verification by explicit request",
+                    url,
+                )
+                try:
+                    evidence = self._request(
+                        target, port, scheme, url, verify_tls=False
+                    )
+                    return replace(
+                        evidence,
+                        error=verification_error,
+                        certificate_error=True,
+                        tls_verification_bypassed=True,
+                        tls_verification_error=verification_error,
+                    )
+                except (socket.timeout, TimeoutError, OSError, ssl.SSLError, http.client.HTTPException) as retry_exc:
+                    return self._error_evidence(
+                        target,
+                        port,
+                        scheme,
+                        url,
+                        f"Unverified HTTP retry failed: {retry_exc}",
+                        certificate_error=True,
+                        tls_verification_bypassed=True,
+                        tls_verification_error=verification_error,
+                    )
             return self._error_evidence(
-                target, port, scheme, url, f"TLS certificate verification failed: {exc}",
+                target, port, scheme, url, verification_error,
                 certificate_error=True,
+                tls_verification_error=verification_error,
             )
         except (socket.timeout, TimeoutError) as exc:
             LOGGER.warning("HTTP request timed out for %s: %s", url, exc)
@@ -68,13 +98,19 @@ class HttpClient:
             )
 
     def _request(
-        self, target: str, port: int, scheme: str, initial_url: str
+        self,
+        target: str,
+        port: int,
+        scheme: str,
+        initial_url: str,
+        *,
+        verify_tls: bool = True,
     ) -> HttpResponseEvidence:
         """Perform a GET request, following only same-endpoint redirects."""
         current_url = initial_url
         for redirect_count in range(MAX_REDIRECTS + 1):
             parsed = urlsplit(current_url)
-            connection = self._connection(target, port, scheme)
+            connection = self._connection(target, port, scheme, verify_tls=verify_tls)
             try:
                 path = parsed.path or "/"
                 if parsed.query:
@@ -130,15 +166,20 @@ class HttpClient:
         raise http.client.HTTPException("Maximum redirect count exceeded.")
 
     def _connection(
-        self, target: str, port: int, scheme: str
+        self, target: str, port: int, scheme: str, *, verify_tls: bool = True
     ) -> http.client.HTTPConnection:
         """Create a verified HTTPS or plain HTTP connection."""
         if scheme == "https":
+            context = ssl.create_default_context()
+            if not verify_tls:
+                context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                context.check_hostname = False
+                context.verify_mode = ssl.CERT_NONE
             return http.client.HTTPSConnection(
                 target,
                 port,
                 timeout=self.config.connection_timeout,
-                context=ssl.create_default_context(),
+                context=context,
             )
         if scheme == "http":
             return http.client.HTTPConnection(
@@ -169,6 +210,8 @@ class HttpClient:
         error: str,
         *,
         certificate_error: bool = False,
+        tls_verification_bypassed: bool = False,
+        tls_verification_error: str | None = None,
     ) -> HttpResponseEvidence:
         """Create serialisable evidence for a failed request."""
         return HttpResponseEvidence(
@@ -184,6 +227,8 @@ class HttpClient:
             content_type="",
             error=error,
             certificate_error=certificate_error,
+            tls_verification_bypassed=tls_verification_bypassed,
+            tls_verification_error=tls_verification_error,
         )
 
 

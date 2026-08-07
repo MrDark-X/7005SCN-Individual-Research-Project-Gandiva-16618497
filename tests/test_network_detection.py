@@ -12,6 +12,7 @@ from gandiva.detections.network import (
     summarise_findings,
 )
 from gandiva.models.http import HttpResponseEvidence
+from gandiva.models.tls import TlsEvidence
 
 
 def scan_with_service(
@@ -189,6 +190,60 @@ class NetworkDetectionTests(unittest.TestCase):
         finding_ids = {item["finding_id"] for item in saved["findings"]}
         self.assertIn("GDV-NET-001", finding_ids)
         self.assertIn("GDV-WEB-001", finding_ids)
+        self.assertEqual(
+            saved["summary"]["total_findings"], len(saved["findings"])
+        )
+
+    @patch(
+        "gandiva.core.scanner.TlsClient.assess",
+        return_value=TlsEvidence(
+            target="192.0.2.10",
+            hostname="example.test",
+            port=443,
+            certificate_trusted=False,
+            certificate_self_signed=None,
+            hostname_matches=True,
+            negotiated_tls_version="TLSv1.2",
+            negotiated_cipher="AES256-GCM-SHA384",
+            supported_tls_versions=("TLSv1.2",),
+            supported_ciphers=("AES256-GCM-SHA384",),
+            error="unable to get local issuer certificate",
+        ),
+    )
+    @patch(
+        "gandiva.core.scanner.HttpClient.assess",
+        return_value=HttpResponseEvidence(
+            target="example.test",
+            url="https://example.test:443/",
+            port=443,
+            scheme="https",
+            status_code=None,
+            response_headers={},
+            final_url="https://example.test:443/",
+            response_length=0,
+            server_header="",
+            content_type="",
+            error="certificate verification failed",
+            certificate_error=True,
+        ),
+    )
+    @patch("gandiva.core.scanner.NmapRunner.run", return_value="""<nmaprun>
+      <host><status state="up"/><address addr="192.0.2.10" addrtype="ipv4"/>
+      <ports><port protocol="tcp" portid="443"><state state="open"/>
+      <service name="https"/></port></ports></host></nmaprun>""")
+    def test_tls_assessment_is_saved_in_unified_report(
+        self, _mock_nmap: object, _mock_http: object, _mock_tls: object
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result = discover_target(
+                "example.test", output_dir=Path(directory), timeout=1
+            )
+            saved = json.loads(
+                Path(result["output_files"]["json"]).read_text(encoding="utf-8")
+            )
+        self.assertFalse(saved["tls_assessments"][0]["certificate_trusted"])
+        finding_ids = {item["finding_id"] for item in saved["findings"]}
+        self.assertIn("GDV-TLS-002", finding_ids)
         self.assertEqual(
             saved["summary"]["total_findings"], len(saved["findings"])
         )

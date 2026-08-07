@@ -5,6 +5,8 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from gandiva.integrations.http_client import HttpClient, HttpClientConfig
+from gandiva.main import build_parser
+from gandiva.models.http import HttpResponseEvidence
 
 
 class HttpClientTests(unittest.TestCase):
@@ -62,6 +64,48 @@ class HttpClientTests(unittest.TestCase):
         self.assertIsNone(evidence.status_code)
         self.assertTrue(evidence.certificate_error)
         self.assertIn("certificate verification failed", evidence.error or "")
+        self.assertFalse(evidence.tls_verification_bypassed)
+
+    def test_allow_untrusted_tls_defaults_false(self) -> None:
+        self.assertFalse(HttpClientConfig().allow_untrusted_tls)
+        args = build_parser().parse_args(["example.test"])
+        self.assertFalse(args.allow_untrusted_tls)
+
+    def test_untrusted_https_normally_stops_http_inspection(self) -> None:
+        client = HttpClient()
+        failure = ssl.SSLCertVerificationError("untrusted")
+        with patch.object(client, "_request", side_effect=failure) as request:
+            evidence = client.assess("example.test", 443, "https")
+        self.assertEqual(request.call_count, 1)
+        self.assertIsNone(evidence.status_code)
+        self.assertFalse(evidence.tls_verification_bypassed)
+
+    def test_explicit_untrusted_tls_bypass_collects_http_and_keeps_error(self) -> None:
+        client = HttpClient(HttpClientConfig(allow_untrusted_tls=True))
+        failure = ssl.SSLCertVerificationError("untrusted")
+        successful = HttpResponseEvidence(
+            target="example.test",
+            url="https://example.test:443/",
+            port=443,
+            scheme="https",
+            status_code=200,
+            response_headers={},
+            final_url="https://example.test:443/",
+            response_length=0,
+            server_header="",
+            content_type="text/html",
+        )
+        with patch.object(
+            client, "_request", side_effect=[failure, successful]
+        ) as request:
+            evidence = client.assess("example.test", 443, "https")
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(evidence.status_code, 200)
+        self.assertTrue(evidence.tls_verification_bypassed)
+        self.assertTrue(evidence.certificate_error)
+        self.assertIn("untrusted", evidence.tls_verification_error or "")
+        self.assertIn("untrusted", evidence.error or "")
+        self.assertTrue(request.call_args.kwargs["verify_tls"] is False)
 
 
 if __name__ == "__main__":

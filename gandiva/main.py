@@ -17,8 +17,8 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the Gandiva command-line argument parser."""
     parser = argparse.ArgumentParser(
         description=(
-            "Project Gandiva Milestone 3: discover services and generate "
-            "network and HTTP security findings for one target."
+            "Project Gandiva Milestone 4: discover services and generate "
+            "network, HTTP, and TLS security findings for one target."
         )
     )
     parser.add_argument("target", help="One IPv4 address, hostname, or HTTP(S) URL")
@@ -60,6 +60,26 @@ def build_parser() -> argparse.ArgumentParser:
         default="Project-Gandiva/0.3",
         help="User-Agent sent during HTTP assessment",
     )
+    parser.add_argument(
+        "--allow-untrusted-tls",
+        action="store_true",
+        help=(
+            "after normal validation fails, permit a second unverified HTTPS "
+            "connection for authorised HTTP evidence collection"
+        ),
+    )
+    parser.add_argument(
+        "--tls-timeout",
+        type=float,
+        default=5.0,
+        help="timeout for each TLS connection in seconds (default: 5)",
+    )
+    parser.add_argument(
+        "--tls-expiry-warning-days",
+        type=int,
+        default=30,
+        help="certificate expiry warning threshold in days (default: 30)",
+    )
     return parser
 
 
@@ -79,6 +99,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--http-read-timeout must be greater than zero")
     if not args.http_user_agent.strip():
         parser.error("--http-user-agent must not be empty")
+    if args.tls_timeout <= 0:
+        parser.error("--tls-timeout must be greater than zero")
+    if args.tls_expiry_warning_days < 0:
+        parser.error("--tls-expiry-warning-days must not be negative")
 
     try:
         result = discover_target(
@@ -89,6 +113,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             http_read_timeout=args.http_read_timeout,
             http_follow_redirects=args.http_redirects,
             http_user_agent=args.http_user_agent,
+            allow_untrusted_tls=args.allow_untrusted_tls,
+            tls_timeout=args.tls_timeout,
+            tls_expiry_warning_days=args.tls_expiry_warning_days,
         )
     except (InvalidTargetError, NmapError, NmapParseError, PermissionError, OSError) as exc:
         logging.error("%s", exc)

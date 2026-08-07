@@ -1,10 +1,10 @@
 # Project Gandiva
 
 Project Gandiva is an independent Python vulnerability-assessment prototype.
-Milestone 3 implements Nmap service/version discovery, rule-based network
-detection, and HTTP security assessment for Nmap-discovered web services. It
-contains no exploitation, CVE lookup, TShark, TLS cipher analysis,
-authentication attacks, database storage, or GUI.
+Milestone 4 implements Nmap discovery, network and HTTP detections, and
+independent TLS certificate/protocol assessment for Nmap-discovered TLS
+services. It contains no exploitation, CVE lookup, TShark, authentication
+attacks, database storage, or GUI.
 
 ## Requirements
 
@@ -22,6 +22,7 @@ Run from the project root:
 python -m gandiva.main example.com
 python -m gandiva.main https://example.com/path --timeout 120 --verbose
 python -m gandiva.main example.com --http-connect-timeout 3 --http-read-timeout 8 --no-http-redirects
+python -m gandiva.main example.com --tls-timeout 4 --tls-expiry-warning-days 45
 ```
 
 Exactly one IPv4 address, DNS hostname, or HTTP(S) URL is accepted. For a URL,
@@ -43,6 +44,16 @@ HTTP or HTTPS. HTTP controls include independent connection/read timeouts,
 same-endpoint redirects, and a configurable User-Agent. TLS certificate
 verification remains enabled; certificate failures are recorded in
 `http_assessments` for future TLS analysis.
+
+TLS evidence is stored in `tls_assessments` and includes certificate identity,
+validity, trust, hostname matching, negotiated settings, and probed legacy
+capabilities where available. TLS findings join the same finding list and
+severity summary.
+
+`--allow-untrusted-tls` is disabled by default. In authorised controlled
+testing it permits a second, explicitly unverified HTTPS connection only after
+the normal verified request fails. The HTTP evidence records both
+`tls_verification_bypassed: true` and the original validation error.
 
 ## Tests
 
