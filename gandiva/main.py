@@ -1,0 +1,63 @@
+"""Command-line entry point for Project Gandiva Milestone 1."""
+
+import argparse
+from collections.abc import Sequence
+import json
+import logging
+from pathlib import Path
+import sys
+
+from gandiva.core.scanner import discover_target
+from gandiva.core.target import InvalidTargetError
+from gandiva.integrations.nmap_parser import NmapParseError
+from gandiva.integrations.nmap_runner import NmapError
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the Gandiva command-line argument parser."""
+    parser = argparse.ArgumentParser(
+        description="Project Gandiva Milestone 1: discover services on one target with Nmap."
+    )
+    parser.add_argument("target", help="One IPv4 address, hostname, or HTTP(S) URL")
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=300.0,
+        help="Nmap timeout in seconds (default: 300)",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("outputs/nmap"),
+        help="directory for XML and JSON output (default: outputs/nmap)",
+    )
+    parser.add_argument(
+        "--verbose", action="store_true", help="enable informational logging"
+    )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the CLI and return a process exit status."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    logging.basicConfig(
+        level=logging.INFO if args.verbose else logging.WARNING,
+        format="%(levelname)s: %(message)s",
+    )
+    if args.timeout <= 0:
+        parser.error("--timeout must be greater than zero")
+
+    try:
+        result = discover_target(
+            args.target, timeout=args.timeout, output_dir=args.output_dir
+        )
+    except (InvalidTargetError, NmapError, NmapParseError, PermissionError, OSError) as exc:
+        logging.error("%s", exc)
+        return 1
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
