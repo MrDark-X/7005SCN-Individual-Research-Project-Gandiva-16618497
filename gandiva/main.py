@@ -11,14 +11,15 @@ from gandiva.core.scanner import discover_target
 from gandiva.core.target import InvalidTargetError
 from gandiva.integrations.nmap_parser import NmapParseError
 from gandiva.integrations.nmap_runner import NmapError
+from gandiva.integrations.tshark_runner import MAX_CAPTURE_SECONDS
 
 
 def build_parser() -> argparse.ArgumentParser:
     """Build the Gandiva command-line argument parser."""
     parser = argparse.ArgumentParser(
         description=(
-            "Project Gandiva Milestone 4: discover services and generate "
-            "network, HTTP, and TLS security findings for one target."
+            "Project Gandiva Milestone 5: active service assessment plus "
+            "optional passive PCAP or bounded live-traffic analysis."
         )
     )
     parser.add_argument("target", help="One IPv4 address, hostname, or HTTP(S) URL")
@@ -80,6 +81,34 @@ def build_parser() -> argparse.ArgumentParser:
         default=30,
         help="certificate expiry warning threshold in days (default: 30)",
     )
+    traffic_source = parser.add_mutually_exclusive_group()
+    traffic_source.add_argument(
+        "--pcap",
+        type=Path,
+        help="analyse an existing PCAP or PCAPNG file",
+    )
+    traffic_source.add_argument(
+        "--capture-interface",
+        help="explicit interface for an optional bounded live capture",
+    )
+    parser.add_argument(
+        "--capture-seconds",
+        type=int,
+        default=30,
+        help=f"live-capture duration in seconds (default: 30; maximum: {MAX_CAPTURE_SECONDS})",
+    )
+    parser.add_argument(
+        "--traffic-reset-threshold",
+        type=int,
+        default=5,
+        help="minimum repeated TCP resets for GDV-TRF-011 (default: 5)",
+    )
+    parser.add_argument(
+        "--traffic-syn-port-threshold",
+        type=int,
+        default=20,
+        help="minimum distinct SYN destination ports for GDV-TRF-012 (default: 20)",
+    )
     return parser
 
 
@@ -103,6 +132,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--tls-timeout must be greater than zero")
     if args.tls_expiry_warning_days < 0:
         parser.error("--tls-expiry-warning-days must not be negative")
+    if not 1 <= args.capture_seconds <= MAX_CAPTURE_SECONDS:
+        parser.error(
+            f"--capture-seconds must be between 1 and {MAX_CAPTURE_SECONDS}"
+        )
+    if args.traffic_reset_threshold < 2:
+        parser.error("--traffic-reset-threshold must be at least 2")
+    if args.traffic_syn_port_threshold < 10:
+        parser.error("--traffic-syn-port-threshold must be at least 10")
 
     try:
         result = discover_target(
@@ -116,6 +153,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             allow_untrusted_tls=args.allow_untrusted_tls,
             tls_timeout=args.tls_timeout,
             tls_expiry_warning_days=args.tls_expiry_warning_days,
+            pcap=args.pcap,
+            capture_interface=args.capture_interface,
+            capture_seconds=args.capture_seconds,
+            traffic_reset_threshold=args.traffic_reset_threshold,
+            traffic_syn_port_threshold=args.traffic_syn_port_threshold,
         )
     except (InvalidTargetError, NmapError, NmapParseError, PermissionError, OSError) as exc:
         logging.error("%s", exc)

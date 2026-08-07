@@ -1,0 +1,236 @@
+"""Passive security detections over structured traffic evidence."""
+
+from collections import defaultdict
+import logging
+from typing import Any, Sequence
+
+from gandiva.models.finding import Finding
+from gandiva.models.traffic import TrafficEvidence
+
+LOGGER = logging.getLogger(__name__)
+
+
+def detect_traffic_findings(
+    evidence: Sequence[TrafficEvidence],
+    *,
+    reset_threshold: int = 5,
+    syn_port_threshold: int = 20,
+) -> list[dict[str, Any]]:
+    """Generate passive findings with conservative aggregate thresholds."""
+    if reset_threshold < 2:
+        raise ValueError("TCP reset threshold must be at least 2.")
+    if syn_port_threshold < 10:
+        raise ValueError("SYN port threshold must be at least 10.")
+    findings: list[Finding] = []
+    findings.extend(_protocol_findings(evidence))
+    findings.extend(_reset_findings(evidence, reset_threshold))
+    findings.extend(_syn_scan_findings(evidence, syn_port_threshold))
+    LOGGER.info("Generated %d passive traffic findings", len(findings))
+    return [finding.to_dict() for finding in findings]
+
+
+def _protocol_findings(evidence: Sequence[TrafficEvidence]) -> list[Finding]:
+    """Emit at most one finding per rule/target/port observation group."""
+    findings: list[Finding] = []
+    seen: set[tuple[str, str, int | None]] = set()
+    for item in evidence:
+        application = item.application_protocol
+        candidates: list[tuple[str, str, str, str, str]] = []
+        if application == "http":
+            candidates.append(
+                (
+                    "GDV-TRF-001",
+                    "Plaintext HTTP traffic observed",
+                    "medium",
+                    "Unencrypted HTTP traffic was observed; this does not by itself indicate compromise.",
+                    "Use HTTPS for sensitive and authenticated web traffic.",
+                )
+            )
+            if item.evidence_type == "http_basic_auth":
+                candidates.append(
+                    (
+                        "GDV-TRF-002",
+                        "HTTP Basic Authentication observed over plaintext HTTP",
+                        "high",
+                        "HTTP Basic authentication material was transmitted over plaintext HTTP; credential values were redacted.",
+                        "Require HTTPS before authentication and avoid plaintext Basic authentication.",
+                    )
+                )
+        elif application == "ftp":
+            candidates.append(
+                (
+                    "GDV-TRF-003",
+                    "FTP traffic observed",
+                    "medium",
+                    "Unencrypted FTP protocol traffic was observed.",
+                    "Replace FTP with an encrypted alternative such as SFTP.",
+                )
+            )
+            if item.evidence_type == "ftp_credentials":
+                candidates.append(
+                    (
+                        "GDV-TRF-004",
+                        "FTP credential exchange observed in plaintext",
+                        "critical",
+                        "An FTP USER or PASS command was observed; all argument values were redacted.",
+                        "Stop plaintext FTP authentication and migrate immediately to an encrypted service.",
+                    )
+                )
+        elif application == "telnet":
+            candidates.append(
+                (
+                    "GDV-TRF-005",
+                    "Telnet traffic observed",
+                    "high",
+                    "Unencrypted Telnet traffic was observed.",
+                    "Disable Telnet and use SSH for remote administration.",
+                )
+            )
+            if item.evidence_type == "telnet_command_or_auth":
+                candidates.append(
+                    (
+                        "GDV-TRF-006",
+                        "Telnet authentication or command traffic observed",
+                        "critical",
+                        "Telnet command or authentication data was observed; content was not retained.",
+                        "Terminate plaintext Telnet use and rotate potentially exposed credentials.",
+                    )
+                )
+        elif application == "pop3":
+            candidates.append(
+                (
+                    "GDV-TRF-007",
+                    "Unencrypted POP3 traffic observed",
+                    "high",
+                    "POP3 traffic was observed without a TLS record layer.",
+                    "Require POP3 over TLS or migrate to a securely configured mail-access protocol.",
+                )
+            )
+        elif application == "smb1":
+            candidates.append(
+                (
+                    "GDV-TRF-009",
+                    "SMBv1 traffic observed",
+                    "high",
+                    "Traffic was decoded as legacy SMBv1.",
+                    "Disable SMBv1 and require a supported SMB version.",
+                )
+            )
+        elif application == "dns":
+            candidates.append(
+                (
+                    "GDV-TRF-010",
+                    "DNS traffic observed in plaintext",
+                    "informational",
+                    "A plaintext DNS query was observed; normal DNS traffic is not classified as malicious.",
+                    "Use encrypted DNS where confidentiality is required and operationally appropriate.",
+                )
+            )
+        for finding_id, title, severity, description, recommendation in candidates:
+            key = (finding_id, item.dst_ip, item.dst_port)
+            if key in seen:
+                continue
+            seen.add(key)
+            findings.append(
+                _finding(
+                    item,
+                    finding_id,
+                    title,
+                    severity,
+                    description,
+                    recommendation,
+                    item.info,
+                )
+            )
+    return findings
+
+
+def _reset_findings(
+    evidence: Sequence[TrafficEvidence], threshold: int
+) -> list[Finding]:
+    groups: dict[tuple[str, str], list[TrafficEvidence]] = defaultdict(list)
+    for item in evidence:
+        if item.transport_protocol == "tcp" and item.tcp_reset:
+            groups[(item.src_ip, item.dst_ip)].append(item)
+    findings: list[Finding] = []
+    for (_source, _target), packets in groups.items():
+        if len(packets) >= threshold:
+            item = packets[0]
+            findings.append(
+                _finding(
+                    item,
+                    "GDV-TRF-011",
+                    "Repeated TCP connection failures/resets observed",
+                    "low",
+                    "Multiple TCP reset packets were observed between the same endpoints.",
+                    "Review service availability, filtering, and connection logs for the affected endpoints.",
+                    f"{len(packets)} TCP reset packets observed; threshold: {threshold}.",
+                )
+            )
+    return findings
+
+
+def _syn_scan_findings(
+    evidence: Sequence[TrafficEvidence], threshold: int
+) -> list[Finding]:
+    attempts: dict[tuple[str, str], dict[int, TrafficEvidence]] = defaultdict(dict)
+    completed: dict[tuple[str, str], set[int]] = defaultdict(set)
+    for item in evidence:
+        if item.transport_protocol != "tcp":
+            continue
+        if item.tcp_syn and not item.tcp_ack and item.dst_port is not None:
+            attempts[(item.src_ip, item.dst_ip)][item.dst_port] = item
+        if item.tcp_syn and item.tcp_ack and item.src_port is not None:
+            completed[(item.dst_ip, item.src_ip)].add(item.src_port)
+    findings: list[Finding] = []
+    for pair, ports in attempts.items():
+        if len(ports) < threshold:
+            continue
+        completed_count = len(set(ports).intersection(completed[pair]))
+        if completed_count > max(2, len(ports) // 5):
+            continue
+        item = next(iter(ports.values()))
+        findings.append(
+            _finding(
+                item,
+                "GDV-TRF-012",
+                "Possible SYN-scan-like traffic pattern observed",
+                "medium",
+                "One source sent SYN packets to many destination ports on one target with few observed SYN-ACK responses.",
+                "Validate whether the source is an authorised scanner and review target firewall logs.",
+                (
+                    f"{len(ports)} distinct destination ports received SYN packets; "
+                    f"{completed_count} matching SYN-ACK response(s) observed."
+                ),
+                port=None,
+            )
+        )
+    return findings
+
+
+def _finding(
+    item: TrafficEvidence,
+    finding_id: str,
+    title: str,
+    severity: str,
+    description: str,
+    recommendation: str,
+    evidence_text: str,
+    *,
+    port: int | None = None,
+) -> Finding:
+    """Build a traffic finding with later-correlation metadata."""
+    relevant_port = item.dst_port if port is None and finding_id != "GDV-TRF-012" else port
+    return Finding(
+        finding_id=finding_id,
+        title=title,
+        description=description,
+        target=item.dst_ip,
+        port=relevant_port,
+        protocol=item.transport_protocol or item.application_protocol,
+        severity=severity,
+        confidence="high" if finding_id not in {"GDV-TRF-011", "GDV-TRF-012"} else "medium",
+        source="tshark",
+        evidence=f"{evidence_text} Timestamp: {item.timestamp or 'unavailable'}.",
+        recommendation=recommendation,
+    )

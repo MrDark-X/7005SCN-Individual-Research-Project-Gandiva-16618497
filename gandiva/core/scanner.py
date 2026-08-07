@@ -8,6 +8,7 @@ import re
 from typing import Any
 
 from gandiva.core.target import validate_target
+from gandiva.core.traffic import assess_traffic
 from gandiva.detections.network import detect_network_findings, summarise_findings
 from gandiva.detections.tls import detect_tls_findings, discover_tls_endpoints
 from gandiva.detections.web import detect_web_findings, discover_web_endpoints
@@ -15,6 +16,7 @@ from gandiva.integrations.http_client import HttpClient, HttpClientConfig
 from gandiva.integrations.nmap_parser import parse_nmap_xml
 from gandiva.integrations.nmap_runner import NmapRunner
 from gandiva.integrations.tls_client import TlsClient, TlsClientConfig
+from gandiva.utils.redaction import redact_sensitive
 
 LOGGER = logging.getLogger(__name__)
 
@@ -31,6 +33,12 @@ def discover_target(
     allow_untrusted_tls: bool = False,
     tls_timeout: float = 5.0,
     tls_expiry_warning_days: int = 30,
+    pcap: Path | None = None,
+    capture_interface: str | None = None,
+    capture_seconds: int = 30,
+    traffic_output_dir: Path = Path("outputs/traffic"),
+    traffic_reset_threshold: int = 5,
+    traffic_syn_port_threshold: int = 20,
 ) -> dict[str, Any]:
     """Run Nmap, HTTP, and TLS assessment and persist the unified report."""
     validated = validate_target(target)
@@ -81,7 +89,20 @@ def discover_target(
     tls_findings = detect_tls_findings(
         tls_evidence, expiry_warning_days=tls_expiry_warning_days
     )
-    findings = [*network_findings, *web_findings, *tls_findings]
+    traffic = assess_traffic(
+        pcap=pcap,
+        capture_interface=capture_interface,
+        capture_seconds=capture_seconds,
+        output_dir=traffic_output_dir,
+        reset_threshold=traffic_reset_threshold,
+        syn_port_threshold=traffic_syn_port_threshold,
+    )
+    findings = [
+        *network_findings,
+        *web_findings,
+        *tls_findings,
+        *redact_sensitive(traffic.findings),
+    ]
     severity_counts = summarise_findings(findings)
     result["http_assessments"] = [
         assessment.to_dict() for assessment in http_evidence
@@ -89,6 +110,8 @@ def discover_target(
     result["tls_assessments"] = [
         assessment.to_dict() for assessment in tls_evidence
     ]
+    result["traffic_assessments"] = redact_sensitive(traffic.assessments)
+    result["traffic_source"] = redact_sensitive(traffic.source)
     result["findings"] = findings
     result["summary"] = {
         "total_findings": len(findings),
