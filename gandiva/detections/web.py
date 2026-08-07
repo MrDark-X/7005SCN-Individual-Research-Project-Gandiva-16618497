@@ -1,0 +1,284 @@
+"""HTTP service selection and web hardening detections."""
+
+import logging
+import re
+from typing import Any, Final, Mapping, Sequence
+
+from gandiva.models.finding import Finding
+from gandiva.models.http import HttpResponseEvidence, WebEndpoint
+
+LOGGER = logging.getLogger(__name__)
+
+COMMON_WEB_PORTS: Final[Mapping[int, str]] = {
+    80: "http",
+    443: "https",
+    8000: "http",
+    8080: "http",
+    8443: "https",
+}
+_VERSION_BANNER = re.compile(r"^[A-Za-z][A-Za-z0-9 ._-]*/v?\d[^\r\n]*$")
+_INDEX_TITLE = re.compile(
+    r"<(?:title|h1)[^>]*>\s*(?:index of|directory listing(?:\s+for|\s*--))",
+    re.IGNORECASE,
+)
+_PARENT_LINK = re.compile(
+    r"(?:href\s*=\s*['\"]\.\.?/['\"]|>\s*(?:parent directory|to parent directory)\s*<)",
+    re.IGNORECASE,
+)
+
+
+def discover_web_endpoints(scan_result: Mapping[str, Any]) -> list[WebEndpoint]:
+    """Select open TCP services that Nmap indicates may speak HTTP."""
+    endpoints: list[WebEndpoint] = []
+    default_target = str(scan_result.get("scan_target", ""))
+    hosts = scan_result.get("hosts", [])
+    if not isinstance(hosts, list):
+        return endpoints
+
+    seen: set[tuple[str, int, str]] = set()
+    for host in hosts:
+        if not isinstance(host, dict):
+            continue
+        target = default_target or str(
+            host.get("hostname") or host.get("target_address") or ""
+        )
+        services = host.get("services", [])
+        if not target or not isinstance(services, list):
+            continue
+        for service in services:
+            if not isinstance(service, dict):
+                continue
+            if service.get("protocol") != "tcp" or service.get("port_state") != "open":
+                continue
+            port = _port_number(service.get("port_number"))
+            service_name = str(service.get("service_name", "")).lower()
+            scheme = _web_scheme(port, service_name)
+            if scheme is None:
+                continue
+            key = (target, port, scheme)
+            if key not in seen:
+                seen.add(key)
+                endpoints.append(WebEndpoint(target=target, port=port, scheme=scheme))
+
+    LOGGER.info("Selected %d Nmap-discovered HTTP endpoints", len(endpoints))
+    return endpoints
+
+
+def detect_web_findings(
+    assessments: Sequence[HttpResponseEvidence],
+) -> list[dict[str, Any]]:
+    """Generate serialisable web findings from collected HTTP evidence."""
+    findings: list[Finding] = []
+    https_targets = {
+        assessment.target
+        for assessment in assessments
+        if assessment.scheme == "https"
+    }
+    for assessment in assessments:
+        if not assessment.available:
+            continue
+        if assessment.scheme == "http" and assessment.target not in https_targets:
+            findings.append(_http_without_https(assessment))
+        findings.extend(_header_findings(assessment))
+        if _meaningful_server_banner(assessment.server_header):
+            findings.append(_server_banner_finding(assessment))
+        if _directory_listing(assessment.response_body):
+            findings.append(_directory_listing_finding(assessment))
+
+    LOGGER.info("Generated %d web findings", len(findings))
+    return [finding.to_dict() for finding in findings]
+
+
+def _web_scheme(port: int, service_name: str) -> str | None:
+    """Infer a scheme from common ports or explicit Nmap HTTP naming."""
+    if "https" in service_name or "ssl/http" in service_name:
+        return "https"
+    if service_name == "http" or service_name.startswith("http-"):
+        return "https" if port in {443, 8443} else "http"
+    return COMMON_WEB_PORTS.get(port)
+
+
+def _header_findings(assessment: HttpResponseEvidence) -> list[Finding]:
+    """Create applicable missing-header hardening findings."""
+    headers = {name.lower(): value for name, value in assessment.response_headers.items()}
+    findings: list[Finding] = []
+    if assessment.scheme == "https" and "strict-transport-security" not in headers:
+        findings.append(
+            _missing_header_finding(
+                assessment,
+                finding_id="GDV-WEB-002",
+                title="Missing Strict-Transport-Security",
+                header="Strict-Transport-Security",
+                severity="medium",
+                description=(
+                    "The HTTPS response does not advertise HSTS. This is a transport "
+                    "security hardening weakness, not evidence of confirmed exploitation."
+                ),
+                recommendation=(
+                    "After confirming all content is available over HTTPS, add a suitable "
+                    "Strict-Transport-Security policy."
+                ),
+            )
+        )
+    rules = (
+        (
+            "content-security-policy",
+            "GDV-WEB-003",
+            "Missing Content-Security-Policy",
+            "Content-Security-Policy",
+            "medium",
+            "The response lacks a Content-Security-Policy header, reducing browser-side defence in depth.",
+            "Define and deploy a restrictive Content-Security-Policy appropriate to the application.",
+        ),
+        (
+            "x-frame-options",
+            "GDV-WEB-004",
+            "Missing X-Frame-Options",
+            "X-Frame-Options",
+            "medium",
+            "The response lacks X-Frame-Options, which is a clickjacking hardening weakness.",
+            "Set X-Frame-Options to DENY or SAMEORIGIN, or enforce equivalent CSP frame-ancestors controls.",
+        ),
+        (
+            "x-content-type-options",
+            "GDV-WEB-005",
+            "Missing X-Content-Type-Options",
+            "X-Content-Type-Options",
+            "low",
+            "The response lacks X-Content-Type-Options, which is a browser content-type hardening weakness.",
+            "Set X-Content-Type-Options to nosniff.",
+        ),
+    )
+    for key, finding_id, title, header, severity, description, recommendation in rules:
+        if key not in headers:
+            findings.append(
+                _missing_header_finding(
+                    assessment,
+                    finding_id=finding_id,
+                    title=title,
+                    header=header,
+                    severity=severity,
+                    description=description,
+                    recommendation=recommendation,
+                )
+            )
+    return findings
+
+
+def _missing_header_finding(
+    assessment: HttpResponseEvidence,
+    *,
+    finding_id: str,
+    title: str,
+    header: str,
+    severity: str,
+    description: str,
+    recommendation: str,
+) -> Finding:
+    """Build a missing security-header finding."""
+    return _finding(
+        assessment,
+        finding_id=finding_id,
+        title=title,
+        description=description,
+        severity=severity,
+        confidence="high",
+        evidence=f"{header} header was absent from the HTTP response.",
+        recommendation=recommendation,
+    )
+
+
+def _http_without_https(assessment: HttpResponseEvidence) -> Finding:
+    """Build the cleartext-only HTTP availability finding."""
+    return _finding(
+        assessment,
+        finding_id="GDV-WEB-001",
+        title="HTTP available without HTTPS",
+        description=(
+            "The host returned an HTTP response and Nmap did not discover a "
+            "corresponding HTTPS service. Cleartext transport may expose data in transit."
+        ),
+        severity="medium",
+        confidence="medium",
+        evidence=f"HTTP responded on port {assessment.port}; no HTTPS service was discovered.",
+        recommendation="Provide HTTPS for the service and redirect HTTP clients after HTTPS is correctly configured.",
+    )
+
+
+def _meaningful_server_banner(value: str) -> bool:
+    """Require a product/version-shaped Server value."""
+    return bool(value.strip() and _VERSION_BANNER.fullmatch(value.strip()))
+
+
+def _server_banner_finding(assessment: HttpResponseEvidence) -> Finding:
+    """Build a server product/version disclosure finding."""
+    return _finding(
+        assessment,
+        finding_id="GDV-WEB-006",
+        title="Server software banner exposed",
+        description=(
+            "The Server header meaningfully exposes software product and version "
+            "information, which can assist targeted reconnaissance."
+        ),
+        severity="low",
+        confidence="high",
+        evidence=f"Server: {assessment.server_header}",
+        recommendation="Configure the web server or proxy to suppress detailed product and version information.",
+    )
+
+
+def _directory_listing(body: str) -> bool:
+    """Conservatively recognise common generated directory indexes."""
+    return bool(_INDEX_TITLE.search(body) and _PARENT_LINK.search(body))
+
+
+def _directory_listing_finding(assessment: HttpResponseEvidence) -> Finding:
+    """Build a directory-index exposure finding."""
+    return _finding(
+        assessment,
+        finding_id="GDV-WEB-008",
+        title="Directory listing detected",
+        description=(
+            "The response contains multiple indicators of an automatically generated "
+            "directory listing, which may disclose files and directory structure."
+        ),
+        severity="medium",
+        confidence="high",
+        evidence="Response contained an index/directory-listing title and a parent-directory link.",
+        recommendation="Disable automatic directory indexing and explicitly publish only intended resources.",
+    )
+
+
+def _finding(
+    assessment: HttpResponseEvidence,
+    *,
+    finding_id: str,
+    title: str,
+    description: str,
+    severity: str,
+    confidence: str,
+    evidence: str,
+    recommendation: str,
+) -> Finding:
+    """Build a web finding populated from response evidence."""
+    return Finding(
+        finding_id=finding_id,
+        title=title,
+        description=description,
+        target=assessment.target,
+        port=assessment.port,
+        protocol="tcp",
+        severity=severity,
+        confidence=confidence,
+        source="http",
+        evidence=evidence,
+        recommendation=recommendation,
+    )
+
+
+def _port_number(value: object) -> int:
+    """Convert a parsed Nmap port value, returning zero if malformed."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0

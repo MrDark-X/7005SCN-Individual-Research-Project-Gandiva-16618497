@@ -1,4 +1,4 @@
-"""Milestone 1 Nmap discovery orchestration."""
+"""Nmap discovery and network-detection orchestration."""
 
 from datetime import datetime, timezone
 import json
@@ -8,6 +8,9 @@ import re
 from typing import Any
 
 from gandiva.core.target import validate_target
+from gandiva.detections.network import detect_network_findings, summarise_findings
+from gandiva.detections.web import detect_web_findings, discover_web_endpoints
+from gandiva.integrations.http_client import HttpClient, HttpClientConfig
 from gandiva.integrations.nmap_parser import parse_nmap_xml
 from gandiva.integrations.nmap_runner import NmapRunner
 
@@ -19,8 +22,12 @@ def discover_target(
     *,
     timeout: float = 300.0,
     output_dir: Path = Path("outputs/nmap"),
+    http_connection_timeout: float = 5.0,
+    http_read_timeout: float = 10.0,
+    http_follow_redirects: bool = True,
+    http_user_agent: str = "Project-Gandiva/0.3",
 ) -> dict[str, Any]:
-    """Run Nmap discovery, persist raw/parsed results, and return parsed data."""
+    """Run Nmap and HTTP assessment, persist evidence, and return the report."""
     validated = validate_target(target)
     xml_text = NmapRunner(timeout=timeout).run(validated.hostname)
 
@@ -46,6 +53,30 @@ def discover_target(
         "scanned_at": timestamp,
         **parsed,
         "output_files": {"xml": str(xml_path), "json": str(json_path)},
+    }
+    network_findings = detect_network_findings(result)
+    http_client = HttpClient(
+        HttpClientConfig(
+            connection_timeout=http_connection_timeout,
+            read_timeout=http_read_timeout,
+            follow_redirects=http_follow_redirects,
+            user_agent=http_user_agent,
+        )
+    )
+    http_evidence = [
+        http_client.assess(endpoint.target, endpoint.port, endpoint.scheme)
+        for endpoint in discover_web_endpoints(result)
+    ]
+    web_findings = detect_web_findings(http_evidence)
+    findings = [*network_findings, *web_findings]
+    severity_counts = summarise_findings(findings)
+    result["http_assessments"] = [
+        assessment.to_dict() for assessment in http_evidence
+    ]
+    result["findings"] = findings
+    result["summary"] = {
+        "total_findings": len(findings),
+        "by_severity": severity_counts,
     }
     try:
         json_path.write_text(json.dumps(result, indent=2), encoding="utf-8")

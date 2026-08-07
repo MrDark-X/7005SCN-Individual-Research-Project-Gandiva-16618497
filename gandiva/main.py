@@ -1,4 +1,4 @@
-"""Command-line entry point for Project Gandiva Milestone 1."""
+"""Command-line entry point for Project Gandiva network assessment."""
 
 import argparse
 from collections.abc import Sequence
@@ -16,7 +16,10 @@ from gandiva.integrations.nmap_runner import NmapError
 def build_parser() -> argparse.ArgumentParser:
     """Build the Gandiva command-line argument parser."""
     parser = argparse.ArgumentParser(
-        description="Project Gandiva Milestone 1: discover services on one target with Nmap."
+        description=(
+            "Project Gandiva Milestone 3: discover services and generate "
+            "network and HTTP security findings for one target."
+        )
     )
     parser.add_argument("target", help="One IPv4 address, hostname, or HTTP(S) URL")
     parser.add_argument(
@@ -34,6 +37,29 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--verbose", action="store_true", help="enable informational logging"
     )
+    parser.add_argument(
+        "--http-connect-timeout",
+        type=float,
+        default=5.0,
+        help="HTTP connection timeout in seconds (default: 5)",
+    )
+    parser.add_argument(
+        "--http-read-timeout",
+        type=float,
+        default=10.0,
+        help="HTTP response read timeout in seconds (default: 10)",
+    )
+    parser.add_argument(
+        "--http-redirects",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="follow redirects that remain on the discovered endpoint (default: enabled)",
+    )
+    parser.add_argument(
+        "--http-user-agent",
+        default="Project-Gandiva/0.3",
+        help="User-Agent sent during HTTP assessment",
+    )
     return parser
 
 
@@ -47,10 +73,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     if args.timeout <= 0:
         parser.error("--timeout must be greater than zero")
+    if args.http_connect_timeout <= 0:
+        parser.error("--http-connect-timeout must be greater than zero")
+    if args.http_read_timeout <= 0:
+        parser.error("--http-read-timeout must be greater than zero")
+    if not args.http_user_agent.strip():
+        parser.error("--http-user-agent must not be empty")
 
     try:
         result = discover_target(
-            args.target, timeout=args.timeout, output_dir=args.output_dir
+            args.target,
+            timeout=args.timeout,
+            output_dir=args.output_dir,
+            http_connection_timeout=args.http_connect_timeout,
+            http_read_timeout=args.http_read_timeout,
+            http_follow_redirects=args.http_redirects,
+            http_user_agent=args.http_user_agent,
         )
     except (InvalidTargetError, NmapError, NmapParseError, PermissionError, OSError) as exc:
         logging.error("%s", exc)
