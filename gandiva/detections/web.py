@@ -6,6 +6,7 @@ from typing import Any, Final, Mapping, Sequence
 
 from gandiva.models.finding import Finding
 from gandiva.models.http import HttpResponseEvidence, WebEndpoint
+CORS_TEST_ORIGIN = "https://gandiva.invalid"
 
 LOGGER = logging.getLogger(__name__)
 
@@ -84,6 +85,7 @@ def detect_web_findings(
             findings.append(_server_banner_finding(assessment))
         if _directory_listing(assessment.response_body):
             findings.append(_directory_listing_finding(assessment))
+        findings.extend(_extended_web_findings(assessment))
 
     LOGGER.info("Generated %d web findings", len(findings))
     return [finding.to_dict() for finding in findings]
@@ -247,6 +249,92 @@ def _directory_listing_finding(assessment: HttpResponseEvidence) -> Finding:
         evidence="Response contained an index/directory-listing title and a parent-directory link.",
         recommendation="Disable automatic directory indexing and explicitly publish only intended resources.",
     )
+
+
+def _extended_web_findings(assessment: HttpResponseEvidence) -> list[Finding]:
+    """Evaluate confirmed method, page, cookie, and CORS evidence."""
+    findings: list[Finding] = []
+    if assessment.trace_status_code == 200:
+        findings.append(_finding(
+            assessment, finding_id="GDV-WEB-007", title="HTTP TRACE method enabled",
+            description="The web server accepts the TRACE method, which may increase exposure to certain client-side or diagnostic abuse scenarios.",
+            severity="medium", confidence="high",
+            evidence="A safe TRACE request was accepted with HTTP status 200" + (" and the probe marker was reflected." if assessment.trace_request_reflected else "."),
+            recommendation="Disable TRACE unless operationally required.",
+        ))
+    page = _page_signature(assessment)
+    if page is not None:
+        page_type, severity, confidence = page
+        findings.append(_finding(
+            assessment, finding_id="GDV-WEB-009", title="Default or sensitive service page exposed",
+            description="A strong product-specific signature identified a default, test, or service-management landing page.",
+            severity=severity, confidence=confidence, evidence=f"Page signature identified: {page_type}.",
+            recommendation="Remove default/test pages and restrict administrative interfaces to authorised users/networks.",
+        ))
+    for cookie in assessment.cookies:
+        if cookie.deletion or not cookie.likely_session:
+            continue
+        if not cookie.secure:
+            findings.append(_finding(
+                assessment, finding_id="GDV-WEB-010", title="Cookie missing Secure flag",
+                description="A likely session or authentication cookie was set without the Secure transport attribute.",
+                severity="medium", confidence="high", evidence=f"Cookie '{cookie.name}' was set without the Secure attribute; its value was not retained.",
+                recommendation="Set the Secure attribute on cookies containing session or authentication state.",
+            ))
+        if not cookie.httponly:
+            findings.append(_finding(
+                assessment, finding_id="GDV-WEB-011", title="Cookie missing HttpOnly flag",
+                description="A likely session or authentication cookie was set without the HttpOnly attribute.",
+                severity="medium", confidence="high", evidence=f"Cookie '{cookie.name}' was set without the HttpOnly attribute; its value was not retained.",
+                recommendation="Set HttpOnly on session/authentication cookies unless client-side script access is explicitly required.",
+            ))
+    cors = assessment.cors_allow_origin.strip()
+    reflected = cors == CORS_TEST_ORIGIN and assessment.cors_test_origin == CORS_TEST_ORIGIN
+    sensitive_context = (
+        "json" in assessment.content_type.lower()
+        or any(cookie.likely_session and not cookie.deletion for cookie in assessment.cookies)
+        or (page is not None and page[1] == "medium")
+    )
+    if reflected or (cors == "*" and sensitive_context):
+        high = reflected and assessment.cors_allow_credentials
+        reason = "the harmless synthetic Origin was reflected"
+        if cors == "*":
+            reason = "a wildcard origin was returned for an endpoint with sensitive/application indicators"
+        findings.append(_finding(
+            assessment, finding_id="GDV-WEB-012", title="Overly permissive CORS policy",
+            description="The endpoint's cross-origin policy permits an arbitrary or overly broad origin.",
+            severity="high" if high else "medium", confidence="high" if reflected else "medium",
+            evidence=f"CORS probe confirmed {reason}" + (" with credentialed access enabled." if high else "."),
+            recommendation="Restrict allowed origins to explicitly trusted origins and avoid credentialed cross-origin access for arbitrary origins.",
+        ))
+    return findings
+
+
+def _page_signature(assessment: HttpResponseEvidence) -> tuple[str, str, str] | None:
+    """Match only distinctive product signatures or multi-indicator pages."""
+    body = assessment.response_body.lower()
+    headers = {name.lower(): value.lower() for name, value in assessment.response_headers.items()}
+    signatures = (
+        ("Apache default/test page", "low", "high", "apache2 ubuntu default page", "it works"),
+        ("nginx default welcome page", "low", "high", "<title>welcome to nginx", "thank you for using nginx"),
+        ("phpinfo() diagnostic page", "medium", "high", "<title>phpinfo()", "php version"),
+        ("Apache Tomcat default page", "low", "high", "<title>apache tomcat", "tomcat documentation"),
+        ("Microsoft IIS default page", "low", "high", "iis windows server", "iisstart"),
+        ("Grafana service page", "medium", "high", "<title>grafana", "public/build"),
+        ("Prometheus interface", "medium", "high", "<title>prometheus", "graph"),
+        ("Kubernetes Dashboard", "medium", "high", "kubernetes dashboard", "kd-login"),
+        ("Cockpit management interface", "medium", "high", "<title>cockpit", "cockpit"),
+    )
+    for label, severity, confidence, first, second in signatures:
+        if first in body and second in body:
+            return label, severity, confidence
+    if "x-jenkins" in headers and ("jenkins" in body or "x-jenkins-session" in headers):
+        return "Jenkins service page", "medium", "high"
+    if "webmin" in body and "miniserv" in headers.get("server", ""):
+        return "Webmin management interface", "medium", "high"
+    if _directory_listing(assessment.response_body):
+        return "default directory index", "low", "high"
+    return None
 
 
 def _finding(

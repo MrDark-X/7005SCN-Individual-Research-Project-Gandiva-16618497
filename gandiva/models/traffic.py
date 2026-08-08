@@ -22,6 +22,8 @@ class TrafficEvidence:
     evidence_type: str
     username_present: bool = False
     password_present: bool = False
+    smtp_auth_present: bool = False
+    tls_active: bool = False
     tls_version: str = ""
     tls_handshake_protocol: str = ""
     tls_cipher: str = ""

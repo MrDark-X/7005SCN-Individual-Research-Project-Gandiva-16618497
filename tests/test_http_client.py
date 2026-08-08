@@ -36,14 +36,21 @@ class HttpClientTests(unittest.TestCase):
         )
         evidence = client.assess("example.test", 80, "http")
 
-        connection_class.assert_called_once_with("example.test", 80, timeout=2)
+        self.assertEqual(connection_class.call_count, 3)
+        connection_class.assert_any_call("example.test", 80, timeout=2)
         connection.sock.settimeout.assert_called_once_with(4)
-        request_headers = connection.request.call_args.kwargs["headers"]
+        request_headers = connection.request.call_args_list[0].kwargs["headers"]
         self.assertEqual(request_headers["User-Agent"], "Gandiva-Test/1.0")
         self.assertEqual(evidence.status_code, 200)
         self.assertEqual(evidence.server_header, "nginx/1.24.0")
         self.assertEqual(evidence.response_length, 13)
         self.assertNotIn("response_body", evidence.to_dict())
+        methods = [call.args[0] for call in connection.request.call_args_list]
+        self.assertEqual(methods, ["GET", "TRACE", "GET"])
+        self.assertEqual(
+            connection.request.call_args_list[2].kwargs["headers"]["Origin"],
+            "https://gandiva.invalid",
+        )
 
     @patch(
         "gandiva.integrations.http_client.http.client.HTTPConnection",

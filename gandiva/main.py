@@ -19,8 +19,8 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the Gandiva command-line argument parser."""
     parser = argparse.ArgumentParser(
         description=(
-            "Project Gandiva Milestone 6: active and passive assessment with "
-            "cross-engine evidence correlation."
+            "Project Gandiva Detection Matrix v1.5: integrated active, passive, "
+            "correlation, and reporting assessment."
         )
     )
     parser.add_argument("target", help="One IPv4 address, hostname, or HTTP(S) URL")

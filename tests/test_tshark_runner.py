@@ -33,12 +33,14 @@ class TsharkRunnerTests(unittest.TestCase):
             subprocess.CompletedProcess([], 0, stdout="packet-fields", stderr=""),
             subprocess.CompletedProcess([], 0, stdout="7\n", stderr=""),
             subprocess.CompletedProcess([], 0, stdout="9\n", stderr=""),
+            subprocess.CompletedProcess([], 0, stdout="11\n", stderr=""),
         ]
         with tempfile.NamedTemporaryFile(suffix=".pcapng") as capture:
             result = TsharkRunner().analyse_file(Path(capture.name))
         self.assertEqual(result.packet_fields, "packet-fields")
         self.assertIn("http_basic\t7", result.sensitive_frame_markers)
         self.assertIn("telnet_data\t9", result.sensitive_frame_markers)
+        self.assertIn("smtp_auth\t11", result.sensitive_frame_markers)
         for call in mock_run.call_args_list:
             self.assertIsInstance(call.args[0], list)
             self.assertFalse(call.kwargs["shell"])

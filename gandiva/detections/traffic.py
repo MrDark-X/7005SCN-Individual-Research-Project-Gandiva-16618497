@@ -126,6 +126,16 @@ def _protocol_findings(evidence: Sequence[TrafficEvidence]) -> list[Finding]:
                     "Use encrypted DNS where confidentiality is required and operationally appropriate.",
                 )
             )
+        elif application == "smtp" and item.evidence_type == "smtp_auth_plaintext" and not item.tls_active:
+            candidates.append(
+                (
+                    "GDV-TRF-008",
+                    "SMTP authentication observed over unencrypted transport",
+                    "high",
+                    "SMTP authentication negotiation was directly observed before adequate TLS protection; authentication material was redacted.",
+                    "Require STARTTLS before authentication or use SMTPS with modern TLS and disable plaintext authentication over unencrypted sessions.",
+                )
+            )
         for finding_id, title, severity, description, recommendation in candidates:
             key = (finding_id, item.dst_ip, item.dst_port)
             if key in seen:
@@ -229,7 +239,8 @@ def _finding(
         port=relevant_port,
         protocol=item.transport_protocol or item.application_protocol,
         severity=severity,
-        confidence="high" if finding_id not in {"GDV-TRF-011", "GDV-TRF-012"} else "medium",
+        confidence=("confirmed" if finding_id == "GDV-TRF-008" else
+                    ("high" if finding_id not in {"GDV-TRF-011", "GDV-TRF-012"} else "medium")),
         source="tshark",
         evidence=f"{evidence_text} Timestamp: {item.timestamp or 'unavailable'}.",
         recommendation=recommendation,

@@ -82,8 +82,10 @@ class TsharkRunner:
             base, 'http.authorization matches "(?i)^Basic\\s"'
         )
         telnet_frames = self._frame_numbers(base, "telnet.data")
+        smtp_auth_frames = self._frame_numbers(base, 'smtp.req.command == "AUTH"')
         markers = "".join(f"http_basic\t{frame}\n" for frame in basic_frames)
         markers += "".join(f"telnet_data\t{frame}\n" for frame in telnet_frames)
+        markers += "".join(f"smtp_auth\t{frame}\n" for frame in smtp_auth_frames)
         return TsharkOutput(packet_fields=packet_fields, sensitive_frame_markers=markers)
 
     def capture(
@@ -180,5 +182,6 @@ def _safe_diagnostic(value: str) -> str:
         r"\1=[REDACTED]",
         value,
     )
+    value = re.sub(r"(?i)\bAUTH\s+(LOGIN|PLAIN|CRAM-MD5)(?:\s+\S+)?", r"AUTH \1 [REDACTED]", value)
     compact = " ".join(value.split())
     return compact[:500] or "No error details were provided."

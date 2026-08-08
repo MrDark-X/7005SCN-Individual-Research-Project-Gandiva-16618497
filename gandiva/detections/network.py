@@ -99,6 +99,14 @@ RISKY_SERVICE_RULES: Final[Mapping[int, RiskyServiceRule]] = {
     ),
 }
 
+ADMIN_PORTS: Final[Mapping[int, tuple[str, tuple[str, ...]]]] = {
+    22: ("SSH", ("ssh",)), 23: ("Telnet", ("telnet",)),
+    2375: ("Docker API", ("docker",)), 2376: ("Docker TLS API", ("docker",)),
+    3389: ("RDP", ("ms-wbt-server", "rdp")), 5985: ("WinRM", ("wsman", "winrm")),
+    5986: ("WinRM-TLS", ("wsman", "winrm")), 6443: ("Kubernetes API", ("kubernetes",)),
+    9090: ("Cockpit", ("cockpit",)), 10000: ("Webmin", ("webmin",)),
+}
+
 
 def detect_network_findings(scan_result: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Generate JSON-serialisable findings from parsed Nmap host data."""
@@ -115,6 +123,9 @@ def detect_network_findings(scan_result: Mapping[str, Any]) -> list[dict[str, An
         target = _target_for(host)
         if host.get("host_status") == "up":
             findings.append(_reachable_finding(target))
+        os_fingerprint = host.get("os_fingerprint")
+        if isinstance(os_fingerprint, Mapping) and str(os_fingerprint.get("name", "")).strip():
+            findings.append(_os_finding(target, os_fingerprint))
 
         services = host.get("services", [])
         if not isinstance(services, list):
@@ -123,7 +134,12 @@ def detect_network_findings(scan_result: Mapping[str, Any]) -> list[dict[str, An
         for service in services:
             if not isinstance(service, dict):
                 continue
-            if service.get("port_state") != "open" or service.get("protocol") != "tcp":
+            if service.get("protocol") != "tcp":
+                continue
+            if service.get("port_state") in {"filtered", "open|filtered"}:
+                findings.append(_filtered_finding(target, service))
+                continue
+            if service.get("port_state") != "open":
                 continue
             findings.extend(_open_service_findings(target, service))
 
@@ -247,7 +263,80 @@ def _open_service_findings(
                 recommendation=risky_rule.recommendation,
             )
         )
+    admin = _administrative_service(port, name, product)
+    if admin is not None:
+        label, confirmed = admin
+        high = confirmed and (port in {23, 2375} or "kubernetes dashboard" in f"{name} {product}".lower())
+        findings.append(
+            Finding(
+                finding_id="GDV-NET-008",
+                title="Administrative service exposed",
+                description="A remote administrative or management service is exposed on the assessed interface.",
+                target=target,
+                port=port,
+                protocol=protocol,
+                severity="high" if high else "medium",
+                confidence="high" if confirmed else "medium",
+                source="nmap",
+                evidence=(f"{label} administrative service on TCP port {port}; service: {name or 'inferred by port'}"
+                          + (f"; product: {product}" if product else "")
+                          + (f"; version: {version}" if version else "")),
+                recommendation="Restrict administrative services to trusted management networks, VPNs, bastion hosts, or allowlisted addresses and enforce strong authentication.",
+            )
+        )
     return findings
+
+
+def _filtered_finding(target: str, service: Mapping[str, Any]) -> Finding:
+    port, state = _port_number(service), str(service.get("port_state", "unknown"))
+    return Finding(
+        finding_id="GDV-NET-003", title="Filtered TCP port detected",
+        description="A TCP port appears filtered by a firewall or packet-filtering device; this is an informational control observation, not a vulnerability.",
+        target=target, port=port, protocol="tcp", severity="informational", confidence="high", source="nmap",
+        evidence=f"Target {target}; TCP port {port}; exact Nmap state: {state}.",
+        recommendation="Review firewall policy and confirm that filtering behaviour matches the intended security architecture.",
+    )
+
+
+def _os_finding(target: str, candidate: Mapping[str, Any]) -> Finding:
+    accuracy = _bounded_accuracy(candidate.get("accuracy"))
+    confidence = "high" if accuracy >= 90 else ("medium" if accuracy >= 70 else "low")
+    details = [str(candidate.get("name", "")).strip()]
+    for key in ("vendor", "family", "generation"):
+        value = str(candidate.get(key, "")).strip()
+        if value and value not in details:
+            details.append(value)
+    cpe = str(candidate.get("cpe", "")).strip()
+    return Finding(
+        finding_id="GDV-NET-006", title="Operating system fingerprint identified",
+        description="Nmap provided a probabilistic operating-system fingerprint; the identification is not definitive.",
+        target=target, port=None, protocol="", severity="informational", confidence=confidence, source="nmap",
+        evidence=f"Nmap OS fingerprint suggests {' '.join(details)} with {accuracy}% accuracy" + (f"; CPE: {cpe}." if cpe else "."),
+        recommendation="Maintain the identified operating system on a supported and fully patched release.",
+    )
+
+
+def _administrative_service(port: int, name: str, product: str) -> tuple[str, bool] | None:
+    combined = f"{name} {product}".lower()
+    unknown = name.lower() in {"", "unknown", "unrecognized", "tcpwrapped"}
+    if 5900 <= port <= 5909:
+        confirmed = any(token in combined for token in ("vnc", "rfb"))
+        return ("VNC", confirmed) if confirmed or unknown else None
+    if "kubernetes dashboard" in combined:
+        return "Kubernetes Dashboard", True
+    rule = ADMIN_PORTS.get(port)
+    if rule is None:
+        return None
+    label, identities = rule
+    confirmed = any(identity in combined for identity in identities)
+    return (label, confirmed) if confirmed or unknown else None
+
+
+def _bounded_accuracy(value: Any) -> int:
+    try:
+        return max(0, min(100, int(value)))
+    except (TypeError, ValueError):
+        return 0
 
 
 def _port_number(service: Mapping[str, Any]) -> int:

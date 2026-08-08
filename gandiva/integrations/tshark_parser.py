@@ -80,6 +80,7 @@ def _parse_packet(
     ftp_command = values["ftp.request.command"].strip().upper()
     http_basic = frame_number in markers["http_basic"]
     telnet_data = frame_number in markers["telnet_data"]
+    smtp_auth = frame_number in markers["smtp_auth"]
     username_present = ftp_command == "USER" or http_basic
     password_present = ftp_command == "PASS" or http_basic
     evidence_type = _evidence_type(
@@ -87,6 +88,8 @@ def _parse_packet(
         ftp_command=ftp_command,
         http_basic=http_basic,
         telnet_data=telnet_data,
+        smtp_auth=smtp_auth,
+        tls_active="tls" in protocols or "ssl" in protocols,
     )
     tcp_port = (
         _optional_int(values["tcp.srcport"]),
@@ -100,6 +103,7 @@ def _parse_packet(
     tls_version = _tls_version(
         values["tls.handshake.version"] or values["tls.record.version"]
     )
+    tls_active = "tls" in protocols or "ssl" in protocols
     return TrafficEvidence(
         source_file=str(source_file),
         capture_interface=capture_interface,
@@ -118,10 +122,14 @@ def _parse_packet(
             values["pop.request.command"],
             http_basic,
             telnet_data,
+            smtp_auth,
+            tls_active,
         ),
         evidence_type=evidence_type,
         username_present=username_present,
         password_present=password_present,
+        smtp_auth_present=smtp_auth,
+        tls_active=tls_active,
         tls_version=tls_version,
         tls_handshake_protocol=values["tls.handshake.version"],
         tls_cipher=values["tls.handshake.ciphersuite"],
@@ -136,7 +144,7 @@ def _parse_packet(
 
 def _parse_markers(value: str) -> dict[str, set[int]]:
     """Parse safe marker names and frame numbers."""
-    markers = {"http_basic": set(), "telnet_data": set()}
+    markers = {"http_basic": set(), "telnet_data": set(), "smtp_auth": set()}
     for line in value.splitlines():
         marker, separator, frame = line.partition("\t")
         if separator and marker in markers and frame.isdigit():
@@ -159,7 +167,9 @@ def _application_protocol(protocols: list[str], column: str) -> str:
         return "smb1"
     if "dns" in protocols:
         return "dns"
-    for candidate in ("http", "ftp", "telnet", "pop3", "smb", "dns", "tls"):
+    if "smtp" in protocols:
+        return "smtp"
+    for candidate in ("http", "ftp", "telnet", "pop3", "smb", "dns", "smtp", "tls"):
         if candidate in column:
             return "smb1" if candidate == "smb" else candidate
     return ""
@@ -171,6 +181,8 @@ def _evidence_type(
     ftp_command: str,
     http_basic: bool,
     telnet_data: bool,
+    smtp_auth: bool = False,
+    tls_active: bool = False,
 ) -> str:
     if http_basic:
         return "http_basic_auth"
@@ -178,6 +190,8 @@ def _evidence_type(
         return "ftp_credentials"
     if application == "telnet" and telnet_data:
         return "telnet_command_or_auth"
+    if application == "smtp" and smtp_auth and not tls_active:
+        return "smtp_auth_plaintext"
     return f"{application}_traffic" if application else "packet_metadata"
 
 
@@ -188,6 +202,8 @@ def _safe_info(
     pop_command: str,
     http_basic: bool,
     telnet_data: bool,
+    smtp_auth: bool = False,
+    tls_active: bool = False,
 ) -> str:
     if http_basic:
         return "HTTP Basic authentication material observed; value redacted."
@@ -195,6 +211,8 @@ def _safe_info(
         return f"FTP {ftp_command} command observed; argument redacted."
     if application == "telnet" and telnet_data:
         return "Telnet command or authentication data observed; content redacted."
+    if application == "smtp" and smtp_auth and not tls_active:
+        return "SMTP AUTH exchange observed without TLS; authentication material redacted."
     if application == "http" and http_method:
         return f"HTTP {http_method} request observed."
     if application == "pop3" and pop_command:

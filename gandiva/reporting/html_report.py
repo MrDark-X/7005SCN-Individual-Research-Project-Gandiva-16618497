@@ -36,7 +36,7 @@ def _cover(result: Mapping[str, Any], target: str) -> str:
             "<h1>Integrated Vulnerability Assessment Report</h1>"
             f"<dl><dt>Target</dt><dd>{target}</dd><dt>Scan timestamp</dt><dd>{_e(result.get('scanned_at') or 'Unavailable')}</dd>"
             f"<dt>Report generated</dt><dd>{_e(result.get('report_generated_at'))}</dd>"
-            f"<dt>Version</dt><dd>{_e(result.get('gandiva_version') or 'Prototype M7')}</dd></dl></header>")
+            f"<dt>Detection matrix</dt><dd>v{_e(result.get('detection_matrix_version') or '1.5')}</dd></dl></header>")
 
 
 def _scope(result: Mapping[str, Any], target: str) -> str:

@@ -86,11 +86,37 @@ def parse_nmap_xml(xml_text: str) -> dict[str, Any]:
                 "hostname": hostname,
                 "host_status": host_status,
                 "services": service_dicts,
+                "os_fingerprint": _os_fingerprint(host_element),
             }
         )
         all_services.extend(service_dicts)
 
     return {"hosts": hosts, "services": all_services}
+
+
+def _os_fingerprint(host_element: ET.Element) -> dict[str, Any] | None:
+    """Return Nmap's best OS candidate without presenting it as definitive."""
+    candidates = host_element.findall("./os/osmatch")
+    if not candidates:
+        return None
+    best = max(candidates, key=lambda item: _accuracy(item.get("accuracy")))
+    os_class = best.find("osclass")
+    cpe_element = os_class.find("cpe") if os_class is not None else None
+    return {
+        "name": best.get("name", ""),
+        "vendor": os_class.get("vendor", "") if os_class is not None else "",
+        "family": os_class.get("osfamily", "") if os_class is not None else "",
+        "generation": os_class.get("osgen", "") if os_class is not None else "",
+        "accuracy": _accuracy(best.get("accuracy") or (os_class.get("accuracy") if os_class is not None else None)),
+        "cpe": (cpe_element.text or "").strip() if cpe_element is not None else "",
+    }
+
+
+def _accuracy(value: str | None) -> int:
+    try:
+        return max(0, min(100, int(value or 0)))
+    except ValueError:
+        return 0
 
 
 def _host_address(host_element: ET.Element) -> str:

@@ -38,7 +38,7 @@ class NmapRunner:
         """Execute Nmap safely for one previously validated target."""
         if self.timeout <= 0:
             raise ValueError("Nmap timeout must be greater than zero.")
-        arguments = [self.executable, "-sV", "-oX", "-", "--", target]
+        arguments = [self.executable, "-sV", "-O", "--osscan-limit", "-oX", "-", "--", target]
         LOGGER.info("Starting Nmap service/version discovery for %s", target)
         try:
             completed = subprocess.run(
@@ -60,6 +60,18 @@ class NmapRunner:
         except OSError as exc:
             raise NmapExecutionError(f"Could not execute Nmap: {exc}") from exc
 
+        if completed.returncode != 0 and _os_permission_failure(completed.stderr):
+            LOGGER.warning("Nmap OS fingerprinting unavailable without additional privileges; continuing service discovery")
+            fallback = [self.executable, "-sV", "-oX", "-", "--", target]
+            try:
+                completed = subprocess.run(
+                    fallback, capture_output=True, text=True, timeout=self.timeout,
+                    check=False, shell=False,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise NmapTimeoutError(
+                    f"Nmap exceeded the configured timeout of {self.timeout:g} seconds."
+                ) from exc
         if completed.returncode != 0:
             detail = completed.stderr.strip() or "No error details were provided."
             raise NmapExecutionError(
@@ -69,3 +81,9 @@ class NmapRunner:
             raise NmapExecutionError("Nmap completed without producing XML output.")
         LOGGER.info("Nmap discovery completed for %s", target)
         return completed.stdout
+
+
+def _os_permission_failure(stderr: str) -> bool:
+    """Recognise Nmap diagnostics where only OS fingerprinting needs privilege."""
+    message = stderr.lower()
+    return any(marker in message for marker in ("requires root", "root privileges", "permission denied", "privileged"))

@@ -1,9 +1,14 @@
-# Project Gandiva
+# Project Gandiva — Detection Matrix v1.5
 
 Project Gandiva is an independent Python vulnerability-assessment prototype.
 Milestone 7 preserves all assessment and correlation capabilities and adds a
 pure presentation layer for HTML, Markdown, and CSV reports. It contains no
 exploitation, injection, brute force, CVE lookup, database storage, or GUI.
+
+Detection Matrix v1.5 implements all 47 planned observation, weakness,
+traffic, TLS, and correlation rules. See `docs/detection-matrix-v1.5.md` for
+the complete traceability matrix. These rules are not all exploitable
+vulnerabilities; many are informational observations or security indicators.
 
 ## Requirements
 

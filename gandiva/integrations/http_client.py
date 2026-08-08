@@ -7,13 +7,15 @@ import socket
 import ssl
 from urllib.parse import urljoin, urlsplit
 
-from gandiva.models.http import HttpResponseEvidence
+from gandiva.models.http import CookieEvidence, HttpResponseEvidence
 
 LOGGER = logging.getLogger(__name__)
 
 DEFAULT_USER_AGENT = "Project-Gandiva/0.3"
 MAX_REDIRECTS = 5
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+CORS_TEST_ORIGIN = "https://gandiva.invalid"
+_SENSITIVE_HEADERS = {"cookie", "set-cookie", "authorization", "proxy-authorization"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,7 +129,10 @@ class HttpClient:
                 if connection.sock is not None:
                     connection.sock.settimeout(self.config.read_timeout)
                 response = connection.getresponse()
-                headers = {name.lower(): value for name, value in response.getheaders()}
+                header_items = response.getheaders()
+                headers = {name.lower(): value for name, value in header_items}
+                cookies = tuple(_cookie_metadata(value) for name, value in header_items if name.lower() == "set-cookie")
+                cookies = tuple(cookie for cookie in cookies if cookie is not None)
                 body_bytes = response.read(MAX_RESPONSE_BYTES + 1)
                 if len(body_bytes) > MAX_RESPONSE_BYTES:
                     body_bytes = body_bytes[:MAX_RESPONSE_BYTES]
@@ -147,23 +152,68 @@ class HttpClient:
                 content_type = headers.get("content-type", "")
                 body = _decode_body(body_bytes, content_type)
                 length = _response_length(headers, body_bytes)
+                trace_status, trace_reflected, cors_origin, cors_credentials = self._security_probes(
+                    target, port, scheme, parsed.path or "/", verify_tls=verify_tls
+                )
+                safe_headers = {name: ("[REDACTED]" if name in _SENSITIVE_HEADERS else value) for name, value in headers.items()}
                 return HttpResponseEvidence(
                     target=target,
                     url=initial_url,
                     port=port,
                     scheme=scheme,
                     status_code=response.status,
-                    response_headers=headers,
+                    response_headers=safe_headers,
                     final_url=current_url,
                     response_length=length,
                     server_header=headers.get("server", ""),
                     content_type=content_type,
+                    trace_status_code=trace_status,
+                    trace_request_reflected=trace_reflected,
+                    cors_test_origin=CORS_TEST_ORIGIN,
+                    cors_allow_origin=cors_origin,
+                    cors_allow_credentials=cors_credentials,
+                    cookies=cookies,
                     response_body=body,
                 )
             finally:
                 connection.close()
 
         raise http.client.HTTPException("Maximum redirect count exceeded.")
+
+    def _security_probes(
+        self, target: str, port: int, scheme: str, path: str, *, verify_tls: bool
+    ) -> tuple[int | None, bool, str, bool]:
+        """Perform bounded TRACE and synthetic-Origin probes; failures are non-fatal."""
+        trace_status: int | None = None
+        reflected = False
+        cors_origin = ""
+        cors_credentials = False
+        marker = "Gandiva-Trace-Probe"
+        try:
+            trace = self._connection(target, port, scheme, verify_tls=verify_tls)
+            try:
+                trace.request("TRACE", path, headers={"User-Agent": self.config.user_agent, "X-Gandiva-Trace": marker, "Connection": "close"})
+                response = trace.getresponse()
+                trace_status = response.status
+                reflected = marker in response.read(8192).decode("utf-8", errors="ignore")
+            finally:
+                trace.close()
+        except (OSError, ssl.SSLError, http.client.HTTPException, TimeoutError):
+            LOGGER.debug("TRACE probe unavailable for %s:%s", target, port)
+        try:
+            cors = self._connection(target, port, scheme, verify_tls=verify_tls)
+            try:
+                cors.request("GET", path, headers={"User-Agent": self.config.user_agent, "Origin": CORS_TEST_ORIGIN, "Connection": "close"})
+                response = cors.getresponse()
+                probe_headers = {name.lower(): value for name, value in response.getheaders()}
+                response.read(8192)
+                cors_origin = probe_headers.get("access-control-allow-origin", "").strip()
+                cors_credentials = probe_headers.get("access-control-allow-credentials", "").strip().lower() == "true"
+            finally:
+                cors.close()
+        except (OSError, ssl.SSLError, http.client.HTTPException, TimeoutError):
+            LOGGER.debug("CORS probe unavailable for %s:%s", target, port)
+        return trace_status, reflected, cors_origin, cors_credentials
 
     def _connection(
         self, target: str, port: int, scheme: str, *, verify_tls: bool = True
@@ -252,3 +302,22 @@ def _decode_body(body: bytes, content_type: str) -> str:
         return body.decode(charset, errors="replace")
     except LookupError:
         return body.decode("utf-8", errors="replace")
+
+
+def _cookie_metadata(header: str) -> CookieEvidence | None:
+    """Parse cookie attributes while immediately discarding its value."""
+    first, *attributes = header.split(";")
+    name, separator, value = first.strip().partition("=")
+    if not separator or not name.strip():
+        return None
+    flags = {item.strip().split("=", 1)[0].lower() for item in attributes}
+    lowered = name.strip().lower()
+    normalised_attributes = [item.strip().lower().replace(" ", "") for item in attributes]
+    deletion = not value or value.lower() in {"deleted", "delete", "null"} or any(
+        item.startswith(("max-age=0", "max-age=-", "expires=thu,01jan1970", "expires=wed,31dec1969"))
+        for item in normalised_attributes
+    )
+    session_markers = ("session", "sess", "auth", "token", "jwt")
+    likely_session = lowered in {"sid", "jsessionid", "phpsessid"} or any(marker in lowered for marker in session_markers)
+    return CookieEvidence(name=name.strip()[:128], secure="secure" in flags, httponly="httponly" in flags,
+                          deletion=deletion, likely_session=likely_session)

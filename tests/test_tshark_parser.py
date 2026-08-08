@@ -93,6 +93,22 @@ class TsharkParserTests(unittest.TestCase):
         self.assertIn("redacted", item.info)
         self.assertNotIn("actual-secret", str(item.to_dict()))
 
+    def test_smtp_auth_marker_without_tls_is_redacted(self) -> None:
+        packet = row(**{"frame.number": "12", "ip.src": "192.0.2.5", "ip.dst": "192.0.2.10",
+                        "tcp.dstport": "25", "frame.protocols": "eth:ip:tcp:smtp", "_ws.col.Protocol": "SMTP"})
+        item = parse_tshark_output(TsharkOutput(packet, "smtp_auth\t12\n"), source_file=Path("mail.pcap"))[0]
+        self.assertEqual(item.evidence_type, "smtp_auth_plaintext")
+        self.assertTrue(item.smtp_auth_present)
+        self.assertFalse(item.tls_active)
+        self.assertIn("redacted", item.info.lower())
+
+    def test_smtp_auth_marker_inside_tls_is_not_plaintext(self) -> None:
+        packet = row(**{"frame.number": "13", "ip.src": "192.0.2.5", "ip.dst": "192.0.2.10",
+                        "tcp.dstport": "465", "frame.protocols": "eth:ip:tcp:tls:smtp", "_ws.col.Protocol": "SMTP"})
+        item = parse_tshark_output(TsharkOutput(packet, "smtp_auth\t13\n"), source_file=Path("mail.pcap"))[0]
+        self.assertNotEqual(item.evidence_type, "smtp_auth_plaintext")
+        self.assertTrue(item.tls_active)
+
 
 if __name__ == "__main__":
     unittest.main()

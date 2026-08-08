@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 from typing import Any
 
+from gandiva import DETECTION_MATRIX_VERSION
 from gandiva.correlation.engine import correlate_assessment
 from gandiva.core.target import validate_target
 from gandiva.core.traffic import assess_traffic
@@ -65,6 +66,7 @@ def discover_target(
         "scan_target": validated.hostname,
         "target_type": validated.target_type,
         "scanned_at": timestamp,
+        "detection_matrix_version": DETECTION_MATRIX_VERSION,
         **parsed,
         "output_files": {"xml": str(xml_path), "json": str(json_path)},
     }
