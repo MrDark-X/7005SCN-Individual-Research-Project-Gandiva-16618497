@@ -178,6 +178,9 @@ class TrafficDetectionTests(unittest.TestCase):
             )
         self.assertEqual(result["traffic_assessments"], [])
         self.assertIsNone(result["traffic_source"])
+        self.assertIn("correlations", result)
+        self.assertEqual(result["summary"]["total_correlations"], 0)
+        self.assertIn("correlations_by_severity", result["summary"])
 
     @patch("gandiva.core.scanner.NmapRunner.run", return_value=NMAP_XML)
     def test_traffic_failure_does_not_crash_overall_scan(

@@ -12,14 +12,15 @@ from gandiva.core.target import InvalidTargetError
 from gandiva.integrations.nmap_parser import NmapParseError
 from gandiva.integrations.nmap_runner import NmapError
 from gandiva.integrations.tshark_runner import MAX_CAPTURE_SECONDS
+from gandiva.reporting.report_builder import ReportBuilder
 
 
 def build_parser() -> argparse.ArgumentParser:
     """Build the Gandiva command-line argument parser."""
     parser = argparse.ArgumentParser(
         description=(
-            "Project Gandiva Milestone 5: active service assessment plus "
-            "optional passive PCAP or bounded live-traffic analysis."
+            "Project Gandiva Milestone 6: active and passive assessment with "
+            "cross-engine evidence correlation."
         )
     )
     parser.add_argument("target", help="One IPv4 address, hostname, or HTTP(S) URL")
@@ -37,6 +38,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--verbose", action="store_true", help="enable informational logging"
+    )
+    parser.add_argument(
+        "--report-format",
+        choices=("json", "html", "markdown", "csv", "all"),
+        default="json",
+        help="human-readable report format (default: json)",
+    )
+    parser.add_argument(
+        "--report-dir",
+        type=Path,
+        default=Path("outputs/reports"),
+        help="directory for human-readable reports (default: outputs/reports)",
     )
     parser.add_argument(
         "--http-connect-timeout",
@@ -162,8 +175,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (InvalidTargetError, NmapError, NmapParseError, PermissionError, OSError) as exc:
         logging.error("%s", exc)
         return 1
+    report_failure = False
+    if args.report_format != "json":
+        generated = ReportBuilder(result).generate(
+            [args.report_format], output_dir=args.report_dir
+        )
+        for name, path in generated.paths.items():
+            logging.info("Generated %s report: %s", name, path)
+        for name, error in generated.errors.items():
+            logging.error("Could not generate %s report: %s", name, error)
+        report_failure = bool(generated.errors) and args.report_format != "all"
     print(json.dumps(result, indent=2))
-    return 0
+    return 1 if report_failure else 0
 
 
 if __name__ == "__main__":

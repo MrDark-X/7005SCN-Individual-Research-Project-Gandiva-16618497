@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 from typing import Any
 
+from gandiva.correlation.engine import correlate_assessment
 from gandiva.core.target import validate_target
 from gandiva.core.traffic import assess_traffic
 from gandiva.detections.network import detect_network_findings, summarise_findings
@@ -113,9 +114,17 @@ def discover_target(
     result["traffic_assessments"] = redact_sensitive(traffic.assessments)
     result["traffic_source"] = redact_sensitive(traffic.source)
     result["findings"] = findings
+    try:
+        correlations = correlate_assessment(result)
+    except Exception as exc:  # correlation cannot invalidate completed assessment data
+        LOGGER.warning("Correlation engine failed: %s", exc)
+        correlations = []
+    result["correlations"] = correlations
     result["summary"] = {
         "total_findings": len(findings),
+        "total_correlations": len(correlations),
         "by_severity": severity_counts,
+        "correlations_by_severity": summarise_findings(correlations),
     }
     try:
         json_path.write_text(json.dumps(result, indent=2), encoding="utf-8")
