@@ -20,6 +20,9 @@ class HttpClientTests(unittest.TestCase):
             ("Content-Type", "text/html; charset=utf-8"),
             ("Content-Length", "13"),
             ("Server", "nginx/1.24.0"),
+            ("Set-Cookie", "sessionid=planted-cookie-secret; SameSite=None; HttpOnly"),
+            ("Authorization", "Bearer planted-authorization-secret"),
+            ("Proxy-Authorization", "Basic planted-proxy-secret"),
         ]
         response.read.return_value = b"<h1>Hello</h1>"
         connection = connection_class.return_value
@@ -36,7 +39,7 @@ class HttpClientTests(unittest.TestCase):
         )
         evidence = client.assess("example.test", 80, "http")
 
-        self.assertEqual(connection_class.call_count, 3)
+        self.assertEqual(connection_class.call_count, 4)
         connection_class.assert_any_call("example.test", 80, timeout=2)
         connection.sock.settimeout.assert_called_once_with(4)
         request_headers = connection.request.call_args_list[0].kwargs["headers"]
@@ -45,12 +48,19 @@ class HttpClientTests(unittest.TestCase):
         self.assertEqual(evidence.server_header, "nginx/1.24.0")
         self.assertEqual(evidence.response_length, 13)
         self.assertNotIn("response_body", evidence.to_dict())
+        serialized = str(evidence.to_dict())
+        for secret in ("planted-cookie-secret", "planted-authorization-secret", "planted-proxy-secret"):
+            self.assertNotIn(secret, serialized)
+        self.assertEqual(evidence.cookies[0].name, "sessionid")
+        self.assertEqual(evidence.cookies[0].samesite, "none")
         methods = [call.args[0] for call in connection.request.call_args_list]
-        self.assertEqual(methods, ["GET", "TRACE", "GET"])
+        self.assertEqual(methods, ["GET", "TRACE", "GET", "OPTIONS"])
         self.assertEqual(
             connection.request.call_args_list[2].kwargs["headers"]["Origin"],
             "https://gandiva.invalid",
         )
+        self.assertNotIn("PUT", methods)
+        self.assertNotIn("DELETE", methods)
 
     @patch(
         "gandiva.integrations.http_client.http.client.HTTPConnection",

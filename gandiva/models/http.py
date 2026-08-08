@@ -13,6 +13,7 @@ class CookieEvidence:
     httponly: bool
     deletion: bool
     likely_session: bool
+    samesite: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +49,14 @@ class HttpResponseEvidence:
     cors_allow_origin: str = ""
     cors_allow_credentials: bool = False
     cookies: tuple[CookieEvidence, ...] = ()
+    referrer_policy: str = ""
+    permissions_policy: str = ""
+    cross_origin_opener_policy: str = ""
+    cross_origin_embedder_policy: str = ""
+    cross_origin_resource_policy: str = ""
+    csp_directives: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    allowed_methods: tuple[str, ...] = ()
+    cross_origin_isolation_relevant: bool = False
     response_body: str = field(default="", repr=False, compare=False)
 
     @property

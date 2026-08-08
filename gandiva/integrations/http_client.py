@@ -3,6 +3,7 @@
 from dataclasses import dataclass, replace
 import http.client
 import logging
+import re
 import socket
 import ssl
 from urllib.parse import urljoin, urlsplit
@@ -152,7 +153,7 @@ class HttpClient:
                 content_type = headers.get("content-type", "")
                 body = _decode_body(body_bytes, content_type)
                 length = _response_length(headers, body_bytes)
-                trace_status, trace_reflected, cors_origin, cors_credentials = self._security_probes(
+                trace_status, trace_reflected, cors_origin, cors_credentials, allowed_methods = self._security_probes(
                     target, port, scheme, parsed.path or "/", verify_tls=verify_tls
                 )
                 safe_headers = {name: ("[REDACTED]" if name in _SENSITIVE_HEADERS else value) for name, value in headers.items()}
@@ -173,6 +174,14 @@ class HttpClient:
                     cors_allow_origin=cors_origin,
                     cors_allow_credentials=cors_credentials,
                     cookies=cookies,
+                    referrer_policy=headers.get("referrer-policy", "")[:256],
+                    permissions_policy=headers.get("permissions-policy", "")[:512],
+                    cross_origin_opener_policy=headers.get("cross-origin-opener-policy", "")[:128],
+                    cross_origin_embedder_policy=headers.get("cross-origin-embedder-policy", "")[:128],
+                    cross_origin_resource_policy=headers.get("cross-origin-resource-policy", "")[:128],
+                    csp_directives=_parse_csp(headers.get("content-security-policy", "")),
+                    allowed_methods=allowed_methods,
+                    cross_origin_isolation_relevant=_cross_origin_relevant(body, headers),
                     response_body=body,
                 )
             finally:
@@ -182,12 +191,13 @@ class HttpClient:
 
     def _security_probes(
         self, target: str, port: int, scheme: str, path: str, *, verify_tls: bool
-    ) -> tuple[int | None, bool, str, bool]:
-        """Perform bounded TRACE and synthetic-Origin probes; failures are non-fatal."""
+    ) -> tuple[int | None, bool, str, bool, tuple[str, ...]]:
+        """Perform bounded TRACE, CORS, and OPTIONS probes; failures are non-fatal."""
         trace_status: int | None = None
         reflected = False
         cors_origin = ""
         cors_credentials = False
+        allowed_methods: tuple[str, ...] = ()
         marker = "Gandiva-Trace-Probe"
         try:
             trace = self._connection(target, port, scheme, verify_tls=verify_tls)
@@ -213,7 +223,19 @@ class HttpClient:
                 cors.close()
         except (OSError, ssl.SSLError, http.client.HTTPException, TimeoutError):
             LOGGER.debug("CORS probe unavailable for %s:%s", target, port)
-        return trace_status, reflected, cors_origin, cors_credentials
+        try:
+            options = self._connection(target, port, scheme, verify_tls=verify_tls)
+            try:
+                options.request("OPTIONS", path, headers={"User-Agent": self.config.user_agent, "Connection": "close"})
+                response = options.getresponse()
+                probe_headers = {name.lower(): value for name, value in response.getheaders()}
+                response.read(8192)
+                allowed_methods = _parse_allowed_methods(probe_headers.get("allow", ""))
+            finally:
+                options.close()
+        except (OSError, ssl.SSLError, http.client.HTTPException, TimeoutError):
+            LOGGER.debug("OPTIONS probe unavailable for %s:%s", target, port)
+        return trace_status, reflected, cors_origin, cors_credentials, allowed_methods
 
     def _connection(
         self, target: str, port: int, scheme: str, *, verify_tls: bool = True
@@ -311,6 +333,12 @@ def _cookie_metadata(header: str) -> CookieEvidence | None:
     if not separator or not name.strip():
         return None
     flags = {item.strip().split("=", 1)[0].lower() for item in attributes}
+    attribute_values = {
+        key.strip().lower(): value.strip().lower()
+        for item in attributes
+        for key, separator, value in (item.partition("="),)
+        if separator
+    }
     lowered = name.strip().lower()
     normalised_attributes = [item.strip().lower().replace(" ", "") for item in attributes]
     deletion = not value or value.lower() in {"deleted", "delete", "null"} or any(
@@ -319,5 +347,46 @@ def _cookie_metadata(header: str) -> CookieEvidence | None:
     )
     session_markers = ("session", "sess", "auth", "token", "jwt")
     likely_session = lowered in {"sid", "jsessionid", "phpsessid"} or any(marker in lowered for marker in session_markers)
+    raw_samesite = attribute_values.get("samesite")
+    samesite = raw_samesite if raw_samesite in {"strict", "lax", "none"} else None
     return CookieEvidence(name=name.strip()[:128], secure="secure" in flags, httponly="httponly" in flags,
-                          deletion=deletion, likely_session=likely_session)
+                          deletion=deletion, likely_session=likely_session, samesite=samesite)
+
+
+def _parse_csp(value: str) -> dict[str, tuple[str, ...]]:
+    """Parse a bounded CSP subset into directive/token metadata."""
+    if not isinstance(value, str) or not value.strip():
+        return {}
+    directives: dict[str, tuple[str, ...]] = {}
+    for raw in value[:8192].split(";"):
+        parts = raw.strip().split()
+        if not parts or not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9-]*", parts[0]):
+            continue
+        name = parts[0].lower()
+        tokens = tuple(token.lower()[:256] for token in parts[1:] if len(token) <= 256)
+        directives.setdefault(name, tokens)
+    return directives
+
+
+def _parse_allowed_methods(value: str) -> tuple[str, ...]:
+    """Return normalized method names only when the entire Allow value is valid."""
+    if not isinstance(value, str) or not value.strip() or len(value) > 1024:
+        return ()
+    methods = []
+    for raw in value.split(","):
+        method = raw.strip().upper()
+        if not re.fullmatch(r"[A-Z][A-Z0-9!#$%&'*+.^_`|~-]*", method):
+            return ()
+        if method not in methods:
+            methods.append(method)
+    return tuple(methods)
+
+
+def _cross_origin_relevant(body: str, headers: dict[str, str]) -> bool:
+    """Conservatively identify an observed cross-origin-isolation context."""
+    if any(name in headers for name in (
+        "cross-origin-opener-policy", "cross-origin-embedder-policy", "cross-origin-resource-policy"
+    )):
+        return True
+    sample = body[:MAX_RESPONSE_BYTES].lower()
+    return "sharedarraybuffer" in sample or "crossoriginisolated" in sample

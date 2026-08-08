@@ -86,6 +86,7 @@ def detect_web_findings(
         if _directory_listing(assessment.response_body):
             findings.append(_directory_listing_finding(assessment))
         findings.extend(_extended_web_findings(assessment))
+        findings.extend(_v2_b1_findings(assessment))
 
     LOGGER.info("Generated %d web findings", len(findings))
     return [finding.to_dict() for finding in findings]
@@ -335,6 +336,107 @@ def _page_signature(assessment: HttpResponseEvidence) -> tuple[str, str, str] | 
     if _directory_listing(assessment.response_body):
         return "default directory index", "low", "high"
     return None
+
+
+def _v2_b1_findings(assessment: HttpResponseEvidence) -> list[Finding]:
+    """Evaluate V2-B1 policy, CSP, cookie, and method-capability rules."""
+    findings: list[Finding] = []
+    if not assessment.referrer_policy.strip():
+        findings.append(_finding(
+            assessment, finding_id="GDV-WEB-013", title="Missing Referrer-Policy",
+            description="The assessed response lacks an explicit Referrer-Policy; this is a browser privacy hardening issue, not evidence of exploitation.",
+            severity="low", confidence="high", evidence="Referrer-Policy header was absent from the successful HTTP response.",
+            recommendation="Deploy an application-appropriate Referrer-Policy such as strict-origin-when-cross-origin.",
+        ))
+    if not assessment.permissions_policy.strip():
+        findings.append(_finding(
+            assessment, finding_id="GDV-WEB-014", title="Missing Permissions-Policy",
+            description="The assessed response lacks an explicit Permissions-Policy; absence is a hardening observation and is not inherently exploitable.",
+            severity="low", confidence="high", evidence="Permissions-Policy header was absent from the successful HTTP response.",
+            recommendation="Define an explicit Permissions-Policy appropriate to application functionality.",
+        ))
+    isolation = {
+        "Cross-Origin-Opener-Policy": assessment.cross_origin_opener_policy,
+        "Cross-Origin-Embedder-Policy": assessment.cross_origin_embedder_policy,
+        "Cross-Origin-Resource-Policy": assessment.cross_origin_resource_policy,
+    }
+    missing_isolation = [name for name, value in isolation.items() if not value.strip()]
+    if assessment.cross_origin_isolation_relevant and missing_isolation:
+        findings.append(_finding(
+            assessment, finding_id="GDV-WEB-015", title="Missing cross-origin isolation policy headers",
+            description="The response has an observed cross-origin-isolation signal but lacks part of the associated policy set; these controls are context-dependent and are not required by every application.",
+            severity="medium" if len(missing_isolation) >= 2 else "low", confidence="medium",
+            evidence="Observed isolation context; missing headers: " + ", ".join(missing_isolation) + ".",
+            recommendation="Confirm whether cross-origin isolation is required and, where applicable, deploy compatible COOP, COEP, and CORP policies.",
+        ))
+    directives = assessment.csp_directives if isinstance(assessment.csp_directives, Mapping) else {}
+    inline_directives = _csp_directives_with(directives, "'unsafe-inline'", ("script-src", "style-src", "default-src"))
+    if inline_directives:
+        findings.append(_finding(
+            assessment, finding_id="GDV-WEB-016", title="CSP permits unsafe-inline",
+            description="The Content-Security-Policy permits inline script or style execution in a relevant directive, weakening CSP protection.",
+            severity="medium", confidence="high", evidence="CSP token 'unsafe-inline' appeared in: " + ", ".join(inline_directives) + ".",
+            recommendation="Remove 'unsafe-inline' and use nonces or hashes for required inline resources.",
+        ))
+    eval_directives = _csp_directives_with(directives, "'unsafe-eval'", ("script-src", "default-src"))
+    if eval_directives:
+        findings.append(_finding(
+            assessment, finding_id="GDV-WEB-017", title="CSP permits unsafe-eval",
+            description="The Content-Security-Policy permits evaluated script in a script-applicable directive; this is a configuration weakness, not confirmed exploitation.",
+            severity="medium", confidence="high", evidence="CSP token 'unsafe-eval' appeared in: " + ", ".join(eval_directives) + ".",
+            recommendation="Remove 'unsafe-eval' and refactor code that depends on dynamic string evaluation.",
+        ))
+    for cookie in assessment.cookies:
+        if cookie.deletion or not cookie.likely_session:
+            continue
+        if cookie.samesite is None:
+            findings.append(_finding(
+                assessment, finding_id="GDV-WEB-018", title="Session cookie missing SameSite",
+                description="A likely session or authentication cookie lacks an explicit SameSite attribute.",
+                severity="medium", confidence="high", evidence=f"Cookie '{cookie.name}' lacks SameSite; its value was not retained.",
+                recommendation="Set an application-appropriate SameSite attribute on session and authentication cookies.",
+            ))
+        if cookie.samesite == "none" and not cookie.secure:
+            findings.append(_finding(
+                assessment, finding_id="GDV-WEB-019", title="SameSite=None cookie missing Secure",
+                description="A likely session or authentication cookie uses SameSite=None without the Secure attribute.",
+                severity="high", confidence="high", evidence=f"Cookie '{cookie.name}' attributes: SameSite=None; Secure absent; value not retained.",
+                recommendation="Set Secure whenever SameSite=None is required, and transmit the cookie only over HTTPS.",
+            ))
+    methods = tuple(method for method in assessment.allowed_methods if isinstance(method, str))
+    risky = sorted(set(methods) & {"PUT", "DELETE", "PATCH", "CONNECT"})
+    if risky:
+        findings.append(_finding(
+            assessment, finding_id="GDV-WEB-020", title="Potentially unsafe HTTP OPTIONS capability",
+            description="A safe OPTIONS request advertised state-changing or tunnelling methods; this indicates capability only and does not confirm successful state modification.",
+            severity="low", confidence="medium", evidence="OPTIONS Allow advertised: " + ", ".join(risky) + ".",
+            recommendation="Restrict advertised HTTP methods to those required by the application and enforce authorisation for state-changing operations.",
+        ))
+    if "PUT" in methods:
+        findings.append(_method_finding(assessment, "GDV-WEB-021", "PUT"))
+    if "DELETE" in methods:
+        findings.append(_method_finding(assessment, "GDV-WEB-022", "DELETE"))
+    return findings
+
+
+def _csp_directives_with(directives: Mapping[str, Any], token: str, applicable: tuple[str, ...]) -> list[str]:
+    """Return applicable directives containing an exact normalized CSP token."""
+    matches = []
+    for name in applicable:
+        values = directives.get(name, ())
+        if isinstance(values, (tuple, list)) and token in {str(value).lower() for value in values}:
+            matches.append(name)
+    return matches
+
+
+def _method_finding(assessment: HttpResponseEvidence, finding_id: str, method: str) -> Finding:
+    """Build a capability-only PUT or DELETE finding."""
+    return _finding(
+        assessment, finding_id=finding_id, title=f"HTTP {method} capability indicated",
+        description=f"OPTIONS metadata indicates {method} support; Gandiva did not send a {method} request and this does not confirm successful state modification.",
+        severity="medium", confidence="medium", evidence=f"OPTIONS Allow included {method}; no {method} request was sent.",
+        recommendation=f"Disable HTTP {method} where unnecessary and require explicit authorisation where it is operationally required.",
+    )
 
 
 def _finding(

@@ -1,6 +1,6 @@
 # Project Gandiva Detection Matrix v2.0-dev — Frozen Inventory
 
-Status: **V2-A COMPLETE — 60 / 120 IMPLEMENTED AND TESTED**
+Status: **V2-B1 COMPLETE — 70 / 120 IMPLEMENTED AND TESTED**
 
 This document fixes the scope and identifiers for Detection Matrix v2.0 before
 detector implementation. Existing v1.5 identifiers are preserved unchanged.
@@ -37,9 +37,9 @@ use subtype-aware rules with identical evidence and safety controls.
 - Existing statuses are `IMPLEMENTED` / `TESTED` from v1.5.
 - New statuses are `PLANNED` / `NOT TESTED` until their implementation phase passes.
 
-Implementation progress: all 47 retained v1.5 rules plus the 13 V2-A network
-rules are implemented and tested. Remaining phases retain their frozen IDs and
-planned status. Detection Matrix metadata remains `2.0-dev`.
+Implementation progress: all 47 retained v1.5 rules, the 13 V2-A network rules,
+and WEB-013 through WEB-022 are implemented and tested. Remaining phases retain
+their frozen IDs and planned status. Detection Matrix metadata remains `2.0-dev`.
 
 ## Network / service security — 21 rules
 
@@ -83,16 +83,16 @@ planned status. Detection Matrix metadata remains `2.0-dev`.
 | GDV-WEB-010 | Cookie missing Secure flag | CONFIGURATION WEAKNESS | Set-Cookie metadata | Medium | High for session/auth cookie | Meaningful session/auth cookie lacks Secure. | Deletion/preferences suppressed. | Cookie name/flags only; value discarded. | IMPLEMENTED | TESTED |
 | GDV-WEB-011 | Cookie missing HttpOnly flag | CONFIGURATION WEAKNESS | Set-Cookie metadata | Medium | High for session/auth cookie | Meaningful session/auth cookie lacks HttpOnly. | Deletion cookies suppressed. | Cookie name/flags only. | IMPLEMENTED | TESTED |
 | GDV-WEB-012 | Overly permissive CORS policy | CONFIGURATION WEAKNESS | HTTP synthetic-Origin probe | Medium/High | High reflection; medium context wildcard | Arbitrary origin reflects, or relevant sensitive endpoint uses wildcard; reflected credentials is high. | Public/static wildcard is not automatically positive/high. | Harmless `https://gandiva.invalid` only. | IMPLEMENTED | TESTED |
-| GDV-WEB-013 | Missing Referrer-Policy | SECURITY HARDENING ISSUE | HTTP response | Low | High | Relevant HTML response lacks Referrer-Policy. | Static/non-HTML response suppressed. | Header metadata only. | PLANNED | NOT TESTED |
-| GDV-WEB-014 | Missing Permissions-Policy | SECURITY HARDENING ISSUE | HTTP response | Low | High | Relevant HTML application response lacks Permissions-Policy. | Static assets suppressed. | Header metadata only. | PLANNED | NOT TESTED |
-| GDV-WEB-015 | Missing cross-origin isolation policy headers | SECURITY HARDENING ISSUE | HTTP response | Low | High per missing header | Application response lacks one or more COOP, COEP, or CORP headers; evidence names missing headers. | Do not imply every site requires isolation; informational hardening context. | Header metadata only. | PLANNED | NOT TESTED |
-| GDV-WEB-016 | CSP permits unsafe-inline | CONFIGURATION WEAKNESS | CSP parser | Medium | High from parsed directive | Effective script/style CSP directive contains `'unsafe-inline'`. | Parse directives; ignore report text/nonces. | Header value parsed; no scripts executed. | PLANNED | NOT TESTED |
-| GDV-WEB-017 | CSP permits unsafe-eval | CONFIGURATION WEAKNESS | CSP parser | High | High from parsed script directive | Effective script policy contains `'unsafe-eval'`. | Exact directive token only. | Header value parsed only. | PLANNED | NOT TESTED |
-| GDV-WEB-018 | Session cookie missing SameSite | CONFIGURATION WEAKNESS | Set-Cookie metadata | Medium | High for session/auth cookie | Relevant cookie has no SameSite attribute. | Deletion/non-session cookies suppressed. | Name/flags only. | PLANNED | NOT TESTED |
-| GDV-WEB-019 | SameSite=None cookie missing Secure | CONFIGURATION WEAKNESS | Set-Cookie metadata | High | High | Relevant cookie has SameSite=None without Secure. | Exact attributes; deletion suppressed. | Name/flags only. | PLANNED | NOT TESTED |
-| GDV-WEB-020 | Potentially unsafe HTTP OPTIONS capability | INFORMATIONAL OBSERVATION | OPTIONS probe | Low | Medium from Allow; high from structured capability response | OPTIONS explicitly advertises unusual state-changing methods. | OPTIONS support alone is negative. | OPTIONS only; no advertised method invoked. | PLANNED | NOT TESTED |
-| GDV-WEB-021 | HTTP PUT capability indicated | VULNERABILITY INDICATOR | OPTIONS/Allow metadata | Medium | Medium | PUT is explicitly advertised by endpoint capability metadata. | Never claim successful upload; Allow absent is unknown. | Never send PUT or modify state. | PLANNED | NOT TESTED |
-| GDV-WEB-022 | HTTP DELETE capability indicated | VULNERABILITY INDICATOR | OPTIONS/Allow metadata | Medium | Medium | DELETE is explicitly advertised by endpoint capability metadata. | Never claim successful deletion. | Never send DELETE or modify state. | PLANNED | NOT TESTED |
+| GDV-WEB-013 | Missing Referrer-Policy | SECURITY HARDENING ISSUE | HTTP response | Low | High | A successfully assessed web response lacks Referrer-Policy. | Failed assessments are suppressed; no exploitation claim. | Header metadata only. | IMPLEMENTED | TESTED |
+| GDV-WEB-014 | Missing Permissions-Policy | SECURITY HARDENING ISSUE | HTTP response | Low | High | A successfully assessed web response lacks Permissions-Policy. | Failed assessments are suppressed; no inherent exploitability claim. | Header metadata only. | IMPLEMENTED | TESTED |
+| GDV-WEB-015 | Missing cross-origin isolation policy headers | SECURITY HARDENING ISSUE | HTTP response | Low/Medium | Medium from applicability signal | An isolation API/body marker or partial COOP/COEP/CORP deployment is observed and one or more policy headers are absent. | No finding without observed relevance; do not imply every application requires isolation. | Bounded body/header metadata only. | IMPLEMENTED | TESTED |
+| GDV-WEB-016 | CSP permits unsafe-inline | CONFIGURATION WEAKNESS | CSP parser | Medium | High from parsed directive | `script-src`, `style-src`, or `default-src` contains exact token `'unsafe-inline'`. | Missing CSP and unrelated directives are negative. | Bounded header parsing; no scripts executed. | IMPLEMENTED | TESTED |
+| GDV-WEB-017 | CSP permits unsafe-eval | CONFIGURATION WEAKNESS | CSP parser | Medium | High from parsed script directive | `script-src` or `default-src` contains exact token `'unsafe-eval'`. | Missing/malformed/unrelated directives are negative; no confirmed-vulnerability claim. | Bounded header parsing only. | IMPLEMENTED | TESTED |
+| GDV-WEB-018 | Session cookie missing SameSite | CONFIGURATION WEAKNESS | Set-Cookie metadata | Medium | High for session/auth cookie | Relevant cookie has no recognized SameSite attribute. | Deletion, cleanup, and non-session cookies are suppressed. | Cookie name and flags only; value discarded immediately. | IMPLEMENTED | TESTED |
+| GDV-WEB-019 | SameSite=None cookie missing Secure | CONFIGURATION WEAKNESS | Set-Cookie metadata | High | High | Relevant cookie has normalized SameSite=None without Secure. | Exact case-insensitive attributes; deletion/non-session cookies suppressed. | Cookie name and safe flags only; value discarded. | IMPLEMENTED | TESTED |
+| GDV-WEB-020 | Potentially unsafe HTTP OPTIONS capability | INFORMATIONAL OBSERVATION | OPTIONS probe | Low | Medium from Allow metadata | OPTIONS explicitly advertises PUT, DELETE, PATCH, or CONNECT. | Ordinary methods and OPTIONS support alone are negative; malformed Allow is unknown. | OPTIONS only; no advertised method invoked. | IMPLEMENTED | TESTED |
+| GDV-WEB-021 | HTTP PUT capability indicated | VULNERABILITY INDICATOR | OPTIONS/Allow metadata | Medium | Medium | PUT is explicitly advertised by normalized endpoint capability metadata. | Capability is not successful write access; absent/malformed Allow is unknown. | Never send PUT or modify state. | IMPLEMENTED | TESTED |
+| GDV-WEB-022 | HTTP DELETE capability indicated | VULNERABILITY INDICATOR | OPTIONS/Allow metadata | Medium | Medium | DELETE is explicitly advertised by normalized endpoint capability metadata. | Capability is not successful deletion; absent/malformed Allow is unknown. | Never send DELETE or modify state. | IMPLEMENTED | TESTED |
 | GDV-WEB-023 | Sensitive diagnostic endpoint exposed | CONFIRMED CONFIGURATION EXPOSURE | Bounded HTTP GET/HEAD | Medium/High | High from endpoint-specific signature | Apache server-status, phpinfo, or framework debug endpoint returns its strong signature. | Generic status/debug words are insufficient. | Fixed paths; bounded bytes; retain subtype only. | PLANNED | NOT TESTED |
 | GDV-WEB-024 | API documentation interface exposed | INFORMATIONAL OBSERVATION | Bounded HTTP GET/HEAD | Low | High signature; medium multi-indicator | Swagger/OpenAPI UI or schema signature is present. | Generic JSON is insufficient. | Fixed paths; bounded content; no API calls. | PLANNED | NOT TESTED |
 | GDV-WEB-025 | Spring Boot Actuator endpoint exposed | CONFIGURATION WEAKNESS | Bounded HTTP GET/HEAD | Medium | High from actuator-specific schema | Actuator root/known safe health metadata is anonymously available. | Spring fingerprint alone is insufficient. | Root/health only; no env/config endpoints. | PLANNED | NOT TESTED |
