@@ -1,3 +1,3 @@
 """Project Gandiva package metadata."""
 
-DETECTION_MATRIX_VERSION = "1.5"
+DETECTION_MATRIX_VERSION = "2.0-dev"

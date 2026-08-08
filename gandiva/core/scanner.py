@@ -10,6 +10,7 @@ from typing import Any
 from gandiva import DETECTION_MATRIX_VERSION
 from gandiva.correlation.engine import correlate_assessment
 from gandiva.core.target import validate_target
+from gandiva.core.network_checks import run_network_checks
 from gandiva.core.traffic import assess_traffic
 from gandiva.detections.network import detect_network_findings, summarise_findings
 from gandiva.detections.tls import detect_tls_findings, discover_tls_endpoints
@@ -41,6 +42,7 @@ def discover_target(
     traffic_output_dir: Path = Path("outputs/traffic"),
     traffic_reset_threshold: int = 5,
     traffic_syn_port_threshold: int = 20,
+    network_check_timeout: float = 3.0,
 ) -> dict[str, Any]:
     """Run Nmap, HTTP, and TLS assessment and persist the unified report."""
     validated = validate_target(target)
@@ -70,6 +72,7 @@ def discover_target(
         **parsed,
         "output_files": {"xml": str(xml_path), "json": str(json_path)},
     }
+    result["network_checks"] = run_network_checks(result, timeout=network_check_timeout)
     network_findings = detect_network_findings(result)
     http_client = HttpClient(
         HttpClientConfig(

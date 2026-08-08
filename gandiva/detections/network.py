@@ -107,6 +107,23 @@ ADMIN_PORTS: Final[Mapping[int, tuple[str, tuple[str, ...]]]] = {
     9090: ("Cockpit", ("cockpit",)), 10000: ("Webmin", ("webmin",)),
 }
 
+SafeRule = tuple[str, str, str, str, str]
+_SAFE_CHECK_RULES: Final[Mapping[str, SafeRule]] = {
+    "anonymous_ftp": ("GDV-NET-009", "Anonymous FTP enabled", "high", "The FTP service accepted an anonymous login.", "Disable anonymous FTP access and require authenticated, encrypted file-transfer services."),
+    "smb_signing": ("GDV-NET-010", "SMB signing disabled or not required", "high", "SMB negotiation confirmed that message signing is not required.", "Require SMB signing and restrict SMB access to trusted systems."),
+    "smb1_enabled": ("GDV-NET-011", "SMBv1 enabled", "high", "Active protocol negotiation confirmed legacy SMBv1 support.", "Disable SMBv1 and require a supported SMBv2 or SMBv3 configuration."),
+    "snmp_public": ("GDV-NET-012", "SNMP default public community accepted", "high", "A read-only SNMP request using the default public community received a valid response.", "Replace default SNMP communities, restrict access, and prefer authenticated SNMPv3."),
+    "ntp_legacy_control": ("GDV-NET-013", "Legacy NTP monitoring or control functionality exposed", "medium", "A single bounded metadata probe confirmed legacy NTP control capability.", "Disable legacy NTP control queries and restrict NTP management access."),
+    "redis_no_auth": ("GDV-NET-014", "Redis accessible without authentication", "critical", "Redis accepted a safe metadata command without authentication.", "Require Redis authentication, bind to trusted interfaces, and restrict network access."),
+    "mongodb_no_auth": ("GDV-NET-015", "MongoDB accessible without authentication", "critical", "MongoDB returned server metadata without authentication.", "Enable MongoDB authentication and restrict database access to authorised systems."),
+    "elasticsearch_unrestricted": ("GDV-NET-016", "Elasticsearch API exposed without appropriate restriction", "high", "Elasticsearch root metadata was accessible without authentication.", "Require authentication and authorisation and restrict Elasticsearch API access."),
+    "docker_remote_api": ("GDV-NET-017", "Docker Remote API exposed", "critical", "Unauthenticated Docker metadata endpoints confirmed Remote API access.", "Require authenticated TLS and restrict Docker API access to trusted management systems."),
+    "kubernetes_api": ("GDV-NET-018", "Kubernetes API exposed", "high", "The Kubernetes API version endpoint was accessible without authentication; this does not prove administrative access.", "Restrict Kubernetes API access and enforce authenticated, authorised requests."),
+    "dns_axfr": ("GDV-NET-019", "DNS zone transfer permitted", "high", "A bounded AXFR request for the assessed zone returned a complete transfer.", "Restrict zone transfers to explicitly authorised secondary DNS servers."),
+    "smtp_open_relay": ("GDV-NET-020", "SMTP open relay configuration confirmed", "critical", "The SMTP server accepted an unauthenticated external-to-external relay envelope; Gandiva reset the transaction before DATA.", "Require relay authentication or trusted-source restrictions and reject unauthorised relay recipients."),
+    "smb_guest": ("GDV-NET-021", "SMB guest access permitted", "high", "SMB session setup confirmed guest or anonymous access without accessing shares or files.", "Disable guest SMB access, require authenticated accounts, and restrict SMB to trusted networks."),
+}
+
 
 def detect_network_findings(scan_result: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Generate JSON-serialisable findings from parsed Nmap host data."""
@@ -143,8 +160,49 @@ def detect_network_findings(scan_result: Mapping[str, Any]) -> list[dict[str, An
                 continue
             findings.extend(_open_service_findings(target, service))
 
+    findings.extend(_safe_check_findings(scan_result.get("network_checks", [])))
+
     LOGGER.info("Generated %d network findings", len(findings))
     return [finding.to_dict() for finding in findings]
+
+
+def _safe_check_findings(value: Any) -> list[Finding]:
+    """Convert confirmed, structured safe-check evidence into findings."""
+    if not isinstance(value, list):
+        LOGGER.warning("Scan result contains malformed network-check evidence")
+        return []
+    findings: list[Finding] = []
+    for evidence in value:
+        if not isinstance(evidence, Mapping) or evidence.get("capability_confirmed") is not True:
+            continue
+        check_type = str(evidence.get("check_type", ""))
+        rule = _SAFE_CHECK_RULES.get(check_type)
+        if rule is None:
+            continue
+        metadata = evidence.get("metadata", {})
+        metadata = metadata if isinstance(metadata, Mapping) else {}
+        if check_type == "smb_signing" and metadata.get("signing_required") is not False:
+            continue
+        if check_type == "smb1_enabled" and metadata.get("smb1_enabled") is not True:
+            continue
+        if check_type == "smb_guest" and evidence.get("anonymous_access") is not True:
+            continue
+        finding_id, title, severity, description, recommendation = rule
+        try:
+            port = int(evidence.get("port", 0))
+        except (TypeError, ValueError):
+            LOGGER.warning("Skipping safe-check evidence with invalid port")
+            continue
+        findings.append(Finding(
+            finding_id=finding_id, title=title, description=description,
+            target=str(evidence.get("target", "unknown")), port=port,
+            protocol=str(evidence.get("protocol", "tcp")), severity=severity,
+            confidence=str(evidence.get("confidence") or "confirmed"),
+            source="network-safe-check",
+            evidence=str(evidence.get("response_summary") or "Capability safely confirmed."),
+            recommendation=recommendation,
+        ))
+    return findings
 
 
 def summarise_findings(findings: list[Mapping[str, Any]]) -> dict[str, int]:

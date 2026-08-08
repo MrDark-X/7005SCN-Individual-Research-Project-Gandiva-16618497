@@ -40,6 +40,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--verbose", action="store_true", help="enable informational logging"
     )
     parser.add_argument(
+        "--network-check-timeout", type=float, default=3.0,
+        help="timeout for each safe service-configuration check (default: 3)",
+    )
+    parser.add_argument(
         "--report-format",
         choices=("json", "html", "markdown", "csv", "all"),
         default="json",
@@ -135,6 +139,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     if args.timeout <= 0:
         parser.error("--timeout must be greater than zero")
+    if args.network_check_timeout <= 0:
+        parser.error("--network-check-timeout must be greater than zero")
     if args.http_connect_timeout <= 0:
         parser.error("--http-connect-timeout must be greater than zero")
     if args.http_read_timeout <= 0:
@@ -171,6 +177,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             capture_seconds=args.capture_seconds,
             traffic_reset_threshold=args.traffic_reset_threshold,
             traffic_syn_port_threshold=args.traffic_syn_port_threshold,
+            network_check_timeout=args.network_check_timeout,
         )
     except (InvalidTargetError, NmapError, NmapParseError, PermissionError, OSError) as exc:
         logging.error("%s", exc)
