@@ -28,6 +28,8 @@ class SensitivePresenceTests(unittest.TestCase):
         for secret in ("planted-ntlm", "planted-bearer", "planted.jwt.token", "planted-api-key",
                        "planted-private-key", "4111111111111111"):
             self.assertNotIn(secret, encoded)
+        card = next(item for item in findings if item["finding_id"] == "GDV-TRF-026")
+        self.assertEqual(card["severity"], "critical")
 
     def test_token_transport_severity(self):
         plain = [f for f in detect_traffic_findings([packet(bearer_token_present=True)]) if f["finding_id"] == "GDV-TRF-024"][0]
@@ -35,8 +37,9 @@ class SensitivePresenceTests(unittest.TestCase):
         self.assertEqual((plain["severity"], protected["severity"]), ("high", "informational"))
 
     def test_luhn_validation_is_conservative(self):
-        self.assertTrue(_contains_luhn_card("candidate 4111 1111 1111 1111 observed"))
-        self.assertFalse(_contains_luhn_card("candidate 4111 1111 1111 1112 observed"))
+        self.assertTrue(_contains_luhn_card("payment card 4111 1111 1111 1111 observed"))
+        self.assertFalse(_contains_luhn_card("payment card 4111 1111 1111 1112 observed"))
+        self.assertFalse(_contains_luhn_card("identifier 4111 1111 1111 1111 observed"))
         self.assertFalse(_contains_luhn_card("short 123456789"))
 
 

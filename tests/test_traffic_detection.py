@@ -116,6 +116,14 @@ class TrafficDetectionTests(unittest.TestCase):
         self.assertNotIn("GDV-TRF-011", ids(below))
         self.assertIn("GDV-TRF-011", ids(at_threshold))
 
+    def test_tcp_reset_threshold_is_per_service_port(self) -> None:
+        mixed_ports = [
+            packet(dst_port=80, tcp_reset=True) for _ in range(3)
+        ] + [
+            packet(dst_port=443, tcp_reset=True) for _ in range(2)
+        ]
+        self.assertNotIn("GDV-TRF-011", ids(mixed_ports))
+
     def test_syn_scan_threshold_positive(self) -> None:
         packets = [
             packet(dst_port=port, tcp_syn=True, tcp_ack=False)
@@ -181,6 +189,21 @@ class TrafficDetectionTests(unittest.TestCase):
         self.assertIn("correlations", result)
         self.assertEqual(result["summary"]["total_correlations"], 0)
         self.assertIn("correlations_by_severity", result["summary"])
+
+    @patch("gandiva.core.scanner.NmapRunner.run", return_value=NMAP_XML)
+    def test_scanner_does_not_persist_url_path_or_query(
+        self, _nmap: object
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result = discover_target(
+                "https://example.test/private?token=planted-query-secret",
+                output_dir=Path(directory),
+                timeout=1,
+            )
+        encoded = json.dumps(result)
+        self.assertEqual(result["input_target"], "example.test")
+        self.assertNotIn("private", encoded)
+        self.assertNotIn("planted-query-secret", encoded)
 
     @patch("gandiva.core.scanner.NmapRunner.run", return_value=NMAP_XML)
     def test_traffic_failure_does_not_crash_overall_scan(

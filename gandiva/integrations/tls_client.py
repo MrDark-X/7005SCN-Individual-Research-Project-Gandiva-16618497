@@ -12,6 +12,10 @@ import tempfile
 from typing import Any, Final
 import warnings
 
+from cryptography import x509
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives.asymmetric import rsa
+
 from gandiva.models.tls import TlsEndpoint, TlsEvidence
 
 LOGGER = logging.getLogger(__name__)
@@ -120,7 +124,7 @@ class TlsClient:
             certificate = handshake.certificate or self._decode_certificate(
                 handshake.certificate_der
             )
-            fields = _certificate_fields(certificate)
+            fields = _certificate_fields(certificate, handshake.certificate_der)
         except (OSError, ValueError, ssl.SSLError) as exc:
             LOGGER.warning("Malformed TLS certificate from %s:%d: %s", endpoint.target, endpoint.port, exc)
             return self._error_evidence(
@@ -303,24 +307,77 @@ class TlsClient:
         )
 
 
-def _certificate_fields(certificate: dict[str, Any]) -> dict[str, Any]:
+def _certificate_fields(
+    certificate: dict[str, Any], certificate_der: bytes = b""
+) -> dict[str, Any]:
     """Extract serialisable certificate identity and validity fields."""
     not_before = _certificate_datetime(certificate.get("notBefore"))
     not_after = _certificate_datetime(certificate.get("notAfter"))
     days_remaining = None
     if not_after is not None:
         days_remaining = (not_after - datetime.now(timezone.utc)).days
+    public_key_algorithm = ""
+    public_key_bits: int | None = None
+    signature_algorithm = ""
+    if certificate_der:
+        try:
+            parsed = x509.load_der_x509_certificate(certificate_der)
+            public_key = parsed.public_key()
+            if isinstance(public_key, rsa.RSAPublicKey):
+                public_key_algorithm = "RSA"
+                public_key_bits = public_key.key_size
+            else:
+                public_key_algorithm = public_key.__class__.__name__.removesuffix(
+                    "PublicKey"
+                )
+                public_key_bits = getattr(public_key, "key_size", None)
+            signature_oid = parsed.signature_algorithm_oid.dotted_string
+            signature_algorithm = {
+                "1.2.840.113549.1.1.2": "md2WithRSAEncryption",
+                "1.2.840.113549.1.1.3": "md4WithRSAEncryption",
+                "1.2.840.113549.1.1.4": "md5WithRSAEncryption",
+                "1.2.840.113549.1.1.5": "sha1WithRSAEncryption",
+            }.get(signature_oid, signature_oid)
+            try:
+                hash_algorithm = parsed.signature_hash_algorithm
+                hash_name = hash_algorithm.name if hash_algorithm is not None else ""
+            except UnsupportedAlgorithm:
+                hash_name = ""
+            if hash_name and signature_algorithm == signature_oid:
+                signature_algorithm = hash_name
+        except (ValueError, TypeError):
+            LOGGER.warning("Could not parse certificate key/signature metadata")
     return {
         "certificate_subject": _format_name(certificate.get("subject", ())),
         "certificate_issuer": _format_name(certificate.get("issuer", ())),
         "certificate_serial_number": str(certificate.get("serialNumber", "")),
+        "certificate_identities": _certificate_identities(certificate),
         "certificate_not_before": not_before.isoformat() if not_before else "",
         "certificate_not_after": not_after.isoformat() if not_after else "",
         "certificate_days_remaining": days_remaining,
-        "public_key_algorithm": str(certificate.get("publicKeyAlgorithm", "")),
-        "public_key_bits": _optional_int(certificate.get("publicKeyBits")),
-        "signature_algorithm": str(certificate.get("signatureAlgorithm", "")),
+        "public_key_algorithm": public_key_algorithm,
+        "public_key_bits": public_key_bits,
+        "signature_algorithm": signature_algorithm,
     }
+
+
+def _certificate_identities(certificate: dict[str, Any]) -> tuple[str, ...]:
+    """Return normalized DNS/IP SAN identities without inventing parse results."""
+    identities: list[str] = []
+    subject_alt_name = certificate.get("subjectAltName", ())
+    if not isinstance(subject_alt_name, (tuple, list)):
+        return ()
+    for item in subject_alt_name:
+        if (
+            isinstance(item, (tuple, list))
+            and len(item) == 2
+            and str(item[0]).lower() in {"dns", "ip", "ip address"}
+            and isinstance(item[1], str)
+        ):
+            normalized = item[1].rstrip(".").lower()
+            if normalized and normalized not in identities:
+                identities.append(normalized)
+    return tuple(identities)
 
 
 def _optional_int(value: object) -> int | None:

@@ -28,6 +28,19 @@ class PassiveProtocolTests(unittest.TestCase):
                 ids = {item["finding_id"] for item in detect_traffic_findings([packet(protocol, True)])}
                 self.assertNotIn(f"GDV-TRF-{number:03d}", ids)
 
+    def test_default_severities_match_frozen_matrix(self):
+        expected = {
+            "rdp": "medium", "vnc": "high", "tftp": "medium", "sip": "low",
+            "rtsp": "medium", "mqtt": "high", "amqp": "high", "imap": "high",
+        }
+        for protocol, severity in expected.items():
+            with self.subTest(protocol=protocol):
+                match = next(
+                    item for item in detect_traffic_findings([packet(protocol)])
+                    if item["finding_id"].startswith("GDV-TRF-")
+                )
+                self.assertEqual(match["severity"], severity)
+
     def test_findings_retain_no_payload(self):
         encoded = str(detect_traffic_findings([packet("imap")]))
         self.assertNotIn("planted-message-secret", encoded)

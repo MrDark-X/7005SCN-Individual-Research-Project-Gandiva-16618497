@@ -1,0 +1,18 @@
+document.addEventListener('DOMContentLoaded', () => {
+  const canvas = document.getElementById('severityChart');
+  if (canvas && window.Chart) {
+    new Chart(canvas, {type:'doughnut', data:{labels:['Critical','High','Medium','Low','Informational'], datasets:[{data:[canvas.dataset.critical,canvas.dataset.high,canvas.dataset.medium,canvas.dataset.low,canvas.dataset.informational], backgroundColor:['#e5484d','#f56e46','#e5b454','#3e9bff','#26d0a8'], borderWidth:0}]}, options:{responsive:true, plugins:{legend:{labels:{color:'#cbd7e3'}}}}});
+  }
+  const form = document.getElementById('scanForm');
+  if (form) form.addEventListener('submit', () => { document.getElementById('scanSubmit').disabled=true; document.getElementById('scanRunning').classList.remove('d-none'); });
+  const severity = document.getElementById('findingSeverity');
+  const source = document.getElementById('findingSource');
+  const search = document.getElementById('findingSearch');
+  const filter = () => document.querySelectorAll('.finding-row').forEach(row => {
+    const matchSeverity = !severity.value || row.dataset.severity === severity.value;
+    const matchSource = !source.value || row.dataset.source === source.value;
+    const matchText = !search.value || row.dataset.search.toLowerCase().includes(search.value.toLowerCase());
+    row.classList.toggle('d-none', !(matchSeverity && matchSource && matchText));
+  });
+  [severity,source,search].filter(Boolean).forEach(element => element.addEventListener(element.tagName === 'INPUT' ? 'input' : 'change', filter));
+});

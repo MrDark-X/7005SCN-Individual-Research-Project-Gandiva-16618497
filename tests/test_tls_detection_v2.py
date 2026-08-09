@@ -41,6 +41,11 @@ class TlsV2Tests(unittest.TestCase):
                                  certificate_trusted=True)])
         self.assertTrue({"GDV-TLS-013", "GDV-TLS-014", "GDV-TLS-015"}.issubset(detected))
         self.assertFalse({"GDV-TLS-013", "GDV-TLS-014", "GDV-TLS-015"} & ids([evidence()]))
+        compression = next(
+            item for item in detect_tls_findings([evidence(tls_compression=True)])
+            if item["finding_id"] == "GDV-TLS-013"
+        )
+        self.assertEqual(compression["severity"], "high")
         self.assertTrue(_forward_secrecy("TLSv1.3", "TLS_AES_256_GCM_SHA384"))
         self.assertTrue(_forward_secrecy("TLSv1.2", "ECDHE-RSA-AES256-GCM-SHA384"))
         self.assertFalse(_forward_secrecy("TLSv1.2", "AES256-SHA"))
@@ -52,6 +57,15 @@ class TlsV2Tests(unittest.TestCase):
         self.assertNotIn("GDV-TLS-016", ids([evidence(certificate_subject="CN=a")]))
         other = evidence(target="192.0.2.2", hostname="other.test", port=8443, certificate_subject="CN=b")
         self.assertNotIn("GDV-TLS-016", ids([pair[0], other]))
+
+    def test_identity_inconsistency_detects_different_sans_with_same_subject(self):
+        pair = [
+            evidence(port=443, certificate_subject="CN=shared",
+                     certificate_identities=("a.example.test",)),
+            evidence(port=8443, certificate_subject="CN=shared",
+                     certificate_identities=("b.example.test",)),
+        ]
+        self.assertIn("GDV-TLS-016", ids(pair))
 
 
 if __name__ == "__main__":

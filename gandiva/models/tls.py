@@ -23,6 +23,7 @@ class TlsEvidence:
     certificate_subject: str = ""
     certificate_issuer: str = ""
     certificate_serial_number: str = ""
+    certificate_identities: tuple[str, ...] = ()
     certificate_not_before: str = ""
     certificate_not_after: str = ""
     certificate_days_remaining: int | None = None
@@ -51,4 +52,5 @@ class TlsEvidence:
         result = asdict(self)
         result["supported_tls_versions"] = list(self.supported_tls_versions)
         result["supported_ciphers"] = list(self.supported_ciphers)
+        result["certificate_identities"] = list(self.certificate_identities)
         return result

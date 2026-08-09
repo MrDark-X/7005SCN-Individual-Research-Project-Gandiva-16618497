@@ -31,14 +31,6 @@ class TrafficEvidence:
     api_key_present: bool = False
     private_key_material_present: bool = False
     payment_card_like_material_present: bool = False
-    ntlm_auth_present: bool = False
-    digest_auth_present: bool = False
-    negotiate_auth_present: bool = False
-    bearer_token_present: bool = False
-    jwt_present: bool = False
-    api_key_present: bool = False
-    private_key_material_present: bool = False
-    payment_card_like_material_present: bool = False
     tls_active: bool = False
     tls_version: str = ""
     tls_handshake_protocol: str = ""

@@ -71,7 +71,9 @@ def discover_target(
 
     parsed = parse_nmap_xml(xml_text)
     result: dict[str, Any] = {
-        "input_target": validated.original,
+        # Persist only the validated host. URL paths and queries are outside the
+        # scan scope and may contain sensitive application data.
+        "input_target": validated.hostname,
         "scan_target": validated.hostname,
         "target_type": validated.target_type,
         "scanned_at": timestamp,
@@ -157,6 +159,8 @@ def discover_target(
         "by_severity": severity_counts,
         "correlations_by_severity": summarise_findings(correlations),
     }
+    # Apply the same final safety boundary to JSON, API callers, reports, and UI.
+    result = redact_sensitive(result)
     try:
         json_path.write_text(json.dumps(result, indent=2), encoding="utf-8")
     except PermissionError as exc:

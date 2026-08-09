@@ -4,7 +4,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from gandiva.integrations.nmap_runner import NmapRunner
+from gandiva.integrations.nmap_runner import NmapNotFoundError, NmapRunner
 
 
 class NmapRunnerOsTests(unittest.TestCase):
@@ -28,6 +28,16 @@ class NmapRunnerOsTests(unittest.TestCase):
         self.assertEqual(run.call_count, 2)
         self.assertNotIn("-O", run.call_args_list[1].args[0])
         self.assertFalse(run.call_args_list[1].kwargs["shell"])
+        self.assertLessEqual(run.call_args_list[1].kwargs["timeout"], 5)
+
+    @patch("gandiva.integrations.nmap_runner.subprocess.run")
+    def test_fallback_execution_error_is_normalized(self, run):
+        run.side_effect = [
+            subprocess.CompletedProcess([], 1, stdout="", stderr="requires root"),
+            FileNotFoundError(),
+        ]
+        with self.assertRaises(NmapNotFoundError):
+            NmapRunner(timeout=5).run("host.test")
 
 
 if __name__ == "__main__":

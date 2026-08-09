@@ -2,7 +2,6 @@
 
 import ipaddress
 import logging
-import socket
 from typing import Any, Callable, Mapping
 
 from gandiva.integrations.dns_check import DnsAxfrCheck

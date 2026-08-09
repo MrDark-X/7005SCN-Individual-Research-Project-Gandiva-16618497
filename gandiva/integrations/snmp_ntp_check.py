@@ -1,7 +1,6 @@
 """Single-request SNMP and NTP configuration checks."""
 
 import socket
-import struct
 
 from gandiva.models.network_checks import NetworkCheckEvidence
 

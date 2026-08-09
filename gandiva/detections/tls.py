@@ -253,7 +253,7 @@ def _v2_tls_findings(item: TlsEvidence) -> list[Finding]:
             recommendation="Configure the service to present the complete leaf and intermediate certificate chain."))
     if item.tls_compression is True:
         result.append(_finding(item, finding_id="GDV-TLS-013", title="TLS compression enabled",
-            description="TLS-level compression was negotiated; this is distinct from HTTP content compression.", severity="medium", confidence="high", evidence_text="TLS socket reported negotiated protocol compression.",
+            description="TLS-level compression was negotiated; this is distinct from HTTP content compression.", severity="high", confidence="high", evidence_text="TLS socket reported negotiated protocol compression.",
             recommendation="Disable TLS-level compression."))
     if item.forward_secrecy is False:
         result.append(_finding(item, finding_id="GDV-TLS-014", title="Forward secrecy unavailable",
@@ -269,18 +269,23 @@ def _v2_tls_findings(item: TlsEvidence) -> list[Finding]:
 def _identity_inconsistency_findings(assessments: Sequence[TlsEvidence]) -> list[Finding]:
     groups: dict[tuple[str, str], list[TlsEvidence]] = {}
     for item in assessments:
-        if item.certificate_subject:
+        if item.certificate_subject or item.certificate_identities:
             groups.setdefault((item.target, item.hostname), []).append(item)
     result = []
     for items in groups.values():
-        subjects = {item.certificate_subject for item in items}
-        if len(items) < 2 or len(subjects) < 2:
+        identities = {
+            item.certificate_identities
+            if item.certificate_identities
+            else (item.certificate_subject,)
+            for item in items
+        }
+        if len(items) < 2 or len(identities) < 2:
             continue
         first = items[0]
         ports = sorted(item.port for item in items)
         result.append(_finding(first, finding_id="GDV-TLS-016", title="Certificate identity inconsistent across endpoints",
-            description="Comparable TLS endpoints for the same target and hostname presented different certificate subject identities.", severity="medium", confidence="medium",
-            evidence_text=f"Different certificate subjects observed across ports: {', '.join(map(str, ports))}.",
+            description="Comparable TLS endpoints for the same target and hostname presented different certificate subject or SAN identities.", severity="medium", confidence="medium",
+            evidence_text=f"Different certificate identities observed across ports: {', '.join(map(str, ports))}.",
             recommendation="Review certificate deployment across the host and confirm that each endpoint presents the intended identity."))
     return result
 

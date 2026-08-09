@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 import logging
 import subprocess
+import time
 
 LOGGER = logging.getLogger(__name__)
 
@@ -40,9 +41,35 @@ class NmapRunner:
             raise ValueError("Nmap timeout must be greater than zero.")
         arguments = [self.executable, "-sV", "-O", "--osscan-limit", "-oX", "-", "--", target]
         LOGGER.info("Starting Nmap service/version discovery for %s", target)
+        started = time.monotonic()
+        completed = self._execute(arguments, self.timeout)
+
+        if completed.returncode != 0 and _os_permission_failure(completed.stderr):
+            LOGGER.warning("Nmap OS fingerprinting unavailable without additional privileges; continuing service discovery")
+            fallback = [self.executable, "-sV", "-oX", "-", "--", target]
+            remaining = self.timeout - (time.monotonic() - started)
+            if remaining <= 0:
+                raise NmapTimeoutError(
+                    f"Nmap exceeded the configured timeout of {self.timeout:g} seconds."
+                )
+            completed = self._execute(fallback, remaining)
+        if completed.returncode != 0:
+            detail = " ".join(completed.stderr.split())[:500] or "No error details were provided."
+            raise NmapExecutionError(
+                f"Nmap exited with status {completed.returncode}: {detail}"
+            )
+        if not completed.stdout.strip():
+            raise NmapExecutionError("Nmap completed without producing XML output.")
+        LOGGER.info("Nmap discovery completed for %s", target)
+        return completed.stdout
+
+    def _execute(
+        self, arguments: list[str], timeout: float
+    ) -> subprocess.CompletedProcess[str]:
+        """Run one bounded Nmap process and normalize operating-system errors."""
         try:
-            completed = subprocess.run(
-                arguments, capture_output=True, text=True, timeout=self.timeout,
+            return subprocess.run(
+                arguments, capture_output=True, text=True, timeout=timeout,
                 check=False, shell=False,
             )
         except FileNotFoundError as exc:
@@ -59,28 +86,6 @@ class NmapRunner:
             ) from exc
         except OSError as exc:
             raise NmapExecutionError(f"Could not execute Nmap: {exc}") from exc
-
-        if completed.returncode != 0 and _os_permission_failure(completed.stderr):
-            LOGGER.warning("Nmap OS fingerprinting unavailable without additional privileges; continuing service discovery")
-            fallback = [self.executable, "-sV", "-oX", "-", "--", target]
-            try:
-                completed = subprocess.run(
-                    fallback, capture_output=True, text=True, timeout=self.timeout,
-                    check=False, shell=False,
-                )
-            except subprocess.TimeoutExpired as exc:
-                raise NmapTimeoutError(
-                    f"Nmap exceeded the configured timeout of {self.timeout:g} seconds."
-                ) from exc
-        if completed.returncode != 0:
-            detail = completed.stderr.strip() or "No error details were provided."
-            raise NmapExecutionError(
-                f"Nmap exited with status {completed.returncode}: {detail}"
-            )
-        if not completed.stdout.strip():
-            raise NmapExecutionError("Nmap completed without producing XML output.")
-        LOGGER.info("Nmap discovery completed for %s", target)
-        return completed.stdout
 
 
 def _os_permission_failure(stderr: str) -> bool:

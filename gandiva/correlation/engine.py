@@ -114,7 +114,11 @@ class _Context:
 
     def service_is(self, target: str, port: int, names: set[str], defaults: set[int]) -> bool:
         name = self.services.get((target, port))
-        return name is not None and (port in defaults or any(token in name for token in names))
+        if name is None:
+            return False
+        if name in {"", "unknown", "unrecognized", "tcpwrapped"}:
+            return port in defaults
+        return any(token in name for token in names)
 
 
 def _plaintext_http(c: _Context) -> list[CorrelatedFinding]:
@@ -336,10 +340,14 @@ def _auth_cookie(c: _Context) -> list[CorrelatedFinding]:
                       and c.target(item.get("target")) == target and _port(item.get("port")) == port]
         if weaknesses:
             severe = any(_text(item.get("finding_id")) == "GDV-WEB-019" for item in weaknesses)
+            unique_weaknesses: dict[str, Mapping[str, Any]] = {}
+            for item in weaknesses:
+                unique_weaknesses.setdefault(_text(item.get("finding_id")), item)
             results.append(_build("GDV-COR-018", target, port, _text(endpoint.get("scheme")) or "http",
                 "high" if severe else "medium", "high",
                 [("http", "authentication-endpoint", "Authentication or session endpoint context identified")]
-                + [("http", _text(item.get("finding_id")), _text(item.get("title"))) for item in weaknesses],
+                + [("http", finding_id, _text(item.get("title")))
+                   for finding_id, item in unique_weaknesses.items()],
                 "Session-cookie weakness evidence applies to the same authentication endpoint.",
                 1 + len(weaknesses)))
     return results
@@ -370,12 +378,22 @@ def _active_passive_credentials(c: _Context) -> list[CorrelatedFinding]:
     # HTTP Basic, FTP and Telnet already have richer dedicated correlations.
     credential_ids = {"GDV-TRF-008", "GDV-TRF-021", "GDV-TRF-022",
                       "GDV-TRF-023", "GDV-TRF-024"}
+    service_rules = {
+        "GDV-TRF-008": ({"smtp"}, {25, 465, 587}),
+        "GDV-TRF-021": ({"imap"}, {143, 993}),
+        "GDV-TRF-022": ({"http", "smb", "microsoft-ds", "ldap"}, {80, 443, 139, 445, 389, 636}),
+        "GDV-TRF-023": ({"http"}, {80, 443, 8000, 8080, 8443}),
+        "GDV-TRF-024": ({"http"}, {80, 443, 8000, 8080, 8443}),
+    }
     for passive in c.findings:
         finding_id = _text(passive.get("finding_id"))
         target, port = c.target(passive.get("target")), _port(passive.get("port"))
-        if finding_id not in credential_ids or port is None or (target, port) not in c.services:
+        if finding_id not in credential_ids or port is None:
             continue
-        results.append(_build("GDV-COR-020", target, port, "tcp", "high", "confirmed",
+        names, defaults = service_rules[finding_id]
+        if not c.service_is(target, port, names, defaults):
+            continue
+        results.append(_build("GDV-COR-020", target, port, "tcp", "critical", "confirmed",
             [("nmap", "GDV-NET-002", f"Active scan identified open service port {port}"),
              ("tshark", finding_id, "Authentication material presence observed; value redacted")],
             "Direct passive credential evidence maps to the same actively exposed endpoint.",

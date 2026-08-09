@@ -1,9 +1,10 @@
 # Project Gandiva — Detection Matrix v2.0
 
 Project Gandiva is an independent Python vulnerability-assessment prototype.
-Milestone 7 preserves all assessment and correlation capabilities and adds a
-pure presentation layer for HTML, Markdown, and CSV reports. It contains no
-exploitation, injection, brute force, CVE lookup, database storage, or GUI.
+The current release combines the assessment and correlation engines with
+HTML, Markdown, and CSV reporting plus the lightweight Flask Web UI v1. It
+contains no exploitation, injection, brute force, CVE lookup, database
+storage, authentication, scheduler, or REST API.
 
 Detection Matrix v2.0 implements and tests all 120 frozen rules: 21 network,
 37 web, 16 TLS, 26 passive-traffic, and 20 correlation rules. This retains all
@@ -22,6 +23,10 @@ assessment is outside v2.0 scope.
 - Python 3.11 or newer
 - Nmap available on `PATH`
 - Permission to scan the selected target
+
+Install the declared Python dependencies from `requirements.txt`; these
+include Flask for Web UI v1 and cryptography for reliable certificate
+key/signature metadata on Python 3.12.
 
 Only scan systems for which you have explicit authorisation.
 
@@ -42,7 +47,9 @@ python -m gandiva.main example.com --report-format all --report-dir outputs/repo
 
 Exactly one IPv4 address, DNS hostname, or HTTP(S) URL is accepted. For a URL,
 only its hostname is scanned. The fixed Nmap operation is equivalent to
-`nmap -sV -oX - -- TARGET`, executed without a shell.
+`nmap -sV -O --osscan-limit -oX - -- TARGET`, executed without a shell.
+When OS detection cannot run because privileges are insufficient, Gandiva
+retries the service/version scan without `-O`.
 
 Each successful run prints a serialisable JSON result and writes timestamped raw
 XML and an enhanced JSON report beneath `outputs/nmap/`. The report preserves the
@@ -75,9 +82,11 @@ provided. Live capture stops automatically after the configured duration
 (maximum 300 seconds) and saves PCAPNG under `outputs/traffic/`. The unified
 report stores allowlisted packet metadata in `traffic_assessments`, source or
 capture diagnostics in `traffic_source`, and merges passive findings into the
-existing finding list and severity summary. Credential values and packet
-payloads are never requested from TShark; only credential-presence markers are
-retained.
+existing finding list and severity summary. Authentication fields are queried
+only as frame-number presence filters. The payment-card check transiently
+examines bounded candidate data to apply Luhn validation, then immediately
+discards it; reports retain only presence booleans and never packet payloads or
+credential values.
 
 ## Correlation engine
 
@@ -127,3 +136,37 @@ or successful exports in other formats.
 ```bash
 python -m unittest discover -s tests -v
 ```
+
+## Web UI v1
+
+The lightweight Flask interface is a presentation and orchestration layer over
+the existing scanner, correlation engine, and report builder. Start it with:
+
+```bash
+python -m gandiva.web.app
+```
+
+The development listener binds to `0.0.0.0:8834`, exposing the UI on every
+reachable IPv4 interface. Open `http://127.0.0.1:8834` locally or
+`http://<GANDIVA-HOST-IP>:8834` from another reachable device. Network routing
+and host/network firewalls must permit TCP/8834 for remote access. Do not
+hard-code a LAN address into Gandiva; use the server's actual interface address.
+
+**Security warning:** binding to `0.0.0.0` exposes Gandiva to any host able to
+reach TCP/8834, and Web UI v1 has no authentication. This development/demo
+configuration is intended only for trusted lab networks. Future releases should
+add authentication, HTTPS/TLS termination, access control, and safer externally
+configurable listener settings.
+
+The UI accepts one validated target, optionally permits the existing controlled
+untrusted-TLS evidence path, renders the unified result, and provides the HTML,
+Markdown, and CSV files produced by the existing reporting engine. It does not
+accept custom Nmap arguments or arbitrary PCAP filesystem paths.
+
+Scan history is process-local in Web UI v1 and is limited to the ten latest
+completed assessments. It is lost when the process exits. Persistent historical
+storage and asynchronous long-running jobs are future work; Web UI v1 has no
+database, authentication, scheduler, REST API, or multi-user functionality.
+
+Exact commands and the verified CLI and Web UI execution flows are documented
+in [`docs/web-ui-v1.md`](docs/web-ui-v1.md).

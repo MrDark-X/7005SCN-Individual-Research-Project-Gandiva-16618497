@@ -10,7 +10,7 @@ from typing import Any, Callable, Mapping, Sequence
 from gandiva.reporting.csv_report import render_csv
 from gandiva.reporting.html_report import render_html
 from gandiva.reporting.markdown_report import render_markdown
-from gandiva.utils.redaction import redact_sensitive
+from gandiva.utils.redaction import redact_sensitive, redact_text
 
 LOGGER = logging.getLogger(__name__)
 REPORT_FORMATS = ("html", "markdown", "csv")
@@ -54,8 +54,9 @@ class ReportBuilder:
                 destination.write_text(renderers[name](self.result), encoding="utf-8", newline="")
                 paths[name] = str(destination)
             except Exception as exc:
-                LOGGER.warning("Could not generate %s report: %s", name, exc)
-                errors[name] = str(exc)
+                diagnostic = redact_text(str(exc))
+                LOGGER.warning("Could not generate %s report: %s", name, diagnostic)
+                errors[name] = diagnostic
         return ReportGenerationResult(paths=paths, errors=errors)
 
 

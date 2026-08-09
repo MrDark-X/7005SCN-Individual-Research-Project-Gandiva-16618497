@@ -6,6 +6,7 @@ import logging
 from pathlib import Path
 import re
 import subprocess
+import time
 from typing import Final
 
 from gandiva.models.traffic import TsharkOutput
@@ -63,6 +64,9 @@ class TsharkRunner:
         """Extract selected metadata and safe presence markers from a capture."""
         if not source_file.is_file():
             raise TsharkExecutionError(f"PCAP/PCAPNG file not found: {source_file}")
+        if self.analysis_timeout <= 0:
+            raise TsharkExecutionError("TShark analysis timeout must be greater than zero.")
+        deadline = time.monotonic() + self.analysis_timeout
         base = [self.executable, "-r", str(source_file)]
         field_arguments = [
             *base,
@@ -77,12 +81,14 @@ class TsharkRunner:
         ]
         for field_name in TSHARK_FIELDS:
             field_arguments.extend(["-e", field_name])
-        packet_fields = self._run(field_arguments, self.analysis_timeout)
+        packet_fields = self._run(field_arguments, self._remaining(deadline))
         basic_frames = self._frame_numbers(
-            base, 'http.authorization matches "(?i)^Basic\\s"'
+            base, 'http.authorization matches "(?i)^Basic\\s"', deadline
         )
-        telnet_frames = self._frame_numbers(base, "telnet.data")
-        smtp_auth_frames = self._frame_numbers(base, 'smtp.req.command == "AUTH"')
+        telnet_frames = self._frame_numbers(base, "telnet.data", deadline)
+        smtp_auth_frames = self._frame_numbers(
+            base, 'smtp.req.command == "AUTH"', deadline
+        )
         markers = "".join(f"http_basic\t{frame}\n" for frame in basic_frames)
         markers += "".join(f"telnet_data\t{frame}\n" for frame in telnet_frames)
         markers += "".join(f"smtp_auth\t{frame}\n" for frame in smtp_auth_frames)
@@ -96,8 +102,14 @@ class TsharkRunner:
             "private_key": 'tcp contains "BEGIN PRIVATE KEY" or tcp contains "BEGIN RSA PRIVATE KEY"',
         }
         for marker, display_filter in presence_filters.items():
-            markers += "".join(f"{marker}\t{frame}\n" for frame in self._frame_numbers(base, display_filter))
-        markers += "".join(f"payment_card\t{frame}\n" for frame in self._payment_card_frames(base))
+            markers += "".join(
+                f"{marker}\t{frame}\n"
+                for frame in self._frame_numbers(base, display_filter, deadline)
+            )
+        markers += "".join(
+            f"payment_card\t{frame}\n"
+            for frame in self._payment_card_frames(base, deadline)
+        )
         return TsharkOutput(packet_fields=packet_fields, sensitive_frame_markers=markers)
 
     def capture(
@@ -134,7 +146,9 @@ class TsharkRunner:
             )
         return output_file
 
-    def _frame_numbers(self, base: list[str], display_filter: str) -> list[str]:
+    def _frame_numbers(
+        self, base: list[str], display_filter: str, deadline: float
+    ) -> list[str]:
         """Return frame numbers only, never the matching sensitive field."""
         output = self._run(
             [
@@ -146,7 +160,7 @@ class TsharkRunner:
                 "-e",
                 "frame.number",
             ],
-            self.analysis_timeout,
+            self._remaining(deadline),
         )
         return [
             line.strip()
@@ -154,11 +168,13 @@ class TsharkRunner:
             if line.strip().isdigit()
         ]
 
-    def _payment_card_frames(self, base: list[str]) -> list[str]:
+    def _payment_card_frames(
+        self, base: list[str], deadline: float
+    ) -> list[str]:
         """Transiently inspect candidate data bytes and retain only Luhn-valid frame IDs."""
         output = self._run([*base, "-Y", 'data.data matches "[0-9][0-9 -]{11,21}[0-9]"',
                             "-T", "fields", "-E", "separator=\t", "-e", "frame.number", "-e", "data.data"],
-                           self.analysis_timeout)
+                           self._remaining(deadline))
         frames = []
         for line in output.splitlines()[:10000]:
             frame, separator, hex_data = line.partition("\t")
@@ -171,6 +187,16 @@ class TsharkRunner:
             if _contains_luhn_card(text):
                 frames.append(frame)
         return frames
+
+    def _remaining(self, deadline: float) -> float:
+        """Return remaining whole-analysis budget or raise a clear timeout."""
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TsharkExecutionError(
+                f"TShark exceeded its bounded analysis timeout of "
+                f"{self.analysis_timeout:g} seconds."
+            )
+        return remaining
 
     def _run(self, arguments: list[str], timeout: float) -> str:
         """Run one TShark command without a shell."""
@@ -218,10 +244,15 @@ def _safe_diagnostic(value: str) -> str:
 
 
 def _contains_luhn_card(value: str) -> bool:
-    """Recognize plausible 13–19 digit card material without returning the number."""
+    """Recognize contextual, Luhn-valid card-like material without returning it."""
     for match in re.finditer(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)", value):
         digits = re.sub(r"\D", "", match.group())
-        if 13 <= len(digits) <= 19 and _luhn_valid(digits):
+        context = value[max(0, match.start() - 64):match.end() + 64].lower()
+        payment_context = re.search(
+            r"\b(?:payment|card|credit|debit|pan|cc[_ -]?(?:number|num|no))\b",
+            context,
+        )
+        if payment_context and 13 <= len(digits) <= 19 and _luhn_valid(digits):
             return True
     return False
 

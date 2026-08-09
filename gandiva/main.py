@@ -19,7 +19,7 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the Gandiva command-line argument parser."""
     parser = argparse.ArgumentParser(
         description=(
-            "Project Gandiva Detection Matrix v1.5: integrated active, passive, "
+            "Project Gandiva Detection Matrix v2.0: integrated active, passive, "
             "correlation, and reporting assessment."
         )
     )

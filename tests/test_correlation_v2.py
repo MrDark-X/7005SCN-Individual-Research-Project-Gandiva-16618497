@@ -87,6 +87,27 @@ class V2CorrelationTests(unittest.TestCase):
         result = [item for item in correlate_assessment(data) if item["correlation_id"] == "GDV-COR-018"]
         self.assertEqual(result[0]["severity"], "high")
 
+    def test_cor018_aggregates_duplicate_cookie_findings(self):
+        data = report("https", 443)
+        data["http_assessments"] = [{
+            "target": TARGET, "port": 443, "url": "https://host/login",
+            "scheme": "https",
+        }]
+        data["findings"] = [
+            finding("GDV-WEB-010", 443),
+            finding("GDV-WEB-010", 443),
+        ]
+        correlation = next(
+            item for item in correlate_assessment(data)
+            if item["correlation_id"] == "GDV-COR-018"
+        )
+        supporting = [
+            item for item in correlation["evidence"]
+            if item["finding_id"] == "GDV-WEB-010"
+        ]
+        self.assertEqual(len(supporting), 1)
+        self.assertEqual(correlation["evidence_count"], 3)
+
     def test_cor019_requires_exact_high_offline_match(self):
         data = report("http", 80)
         fingerprint = {"product": "nginx", "version": "1.2.3", "target": TARGET, "port": 80}
@@ -102,7 +123,17 @@ class V2CorrelationTests(unittest.TestCase):
         encoded = json.dumps(correlate_assessment(data))
         self.assertIn("GDV-COR-020", encoded)
         self.assertNotIn("planted-secret", encoded)
+        correlation = next(
+            item for item in correlate_assessment(data)
+            if item["correlation_id"] == "GDV-COR-020"
+        )
+        self.assertEqual(correlation["severity"], "critical")
         data["findings"][0]["port"] = 993
+        self.assertNotIn("GDV-COR-020", ids(data))
+
+    def test_cor020_rejects_contradictory_service_identity(self):
+        data = report("ssh", 143)
+        data["findings"] = [finding("GDV-TRF-021", 143)]
         self.assertNotIn("GDV-COR-020", ids(data))
 
     def test_correlations_are_endpoint_deduplicated(self):

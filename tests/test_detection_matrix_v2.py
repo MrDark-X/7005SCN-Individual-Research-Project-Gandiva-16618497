@@ -27,6 +27,21 @@ class DetectionMatrixV2AcceptanceTests(unittest.TestCase):
         self.assertEqual(set(rows), expected)
         self.assertEqual(DETECTION_MATRIX_VERSION, "2.0")
 
+    def test_documented_matrix_ids_all_map_to_detector_or_correlation_code(self):
+        pattern = re.compile(r"GDV-(?:NET|WEB|TLS|TRF|COR)-\d{3}")
+        documented = set(pattern.findall(
+            Path("docs/detection-matrix-v2.0.md").read_text(encoding="utf-8")
+        ))
+        implementation_files = [
+            *Path("gandiva/detections").glob("*.py"),
+            *Path("gandiva/correlation").glob("*.py"),
+        ]
+        implemented = set().union(*(
+            set(pattern.findall(path.read_text(encoding="utf-8")))
+            for path in implementation_files
+        ))
+        self.assertEqual(implemented, documented)
+
     def test_planted_secrets_do_not_survive_json_html_markdown_or_csv(self):
         result = sample_result()
         secrets = {
@@ -36,6 +51,9 @@ class DetectionMatrixV2AcceptanceTests(unittest.TestCase):
             "credential": "ntlm-secret", "private-key": "pem-secret",
             "token": "token-secret", "cookie": "cookie-secret-v2",
             "set-cookie": "set-cookie-secret-v2", "secret": "card-secret",
+            "api_key": "underscore-api-secret",
+            "database_credential": "database-secret",
+            "session_identifier": "session-secret",
         }
         result["traffic_source"]["sensitive_test"] = secrets
         safe_json = json.dumps(redact_sensitive(result))
@@ -46,6 +64,20 @@ class DetectionMatrixV2AcceptanceTests(unittest.TestCase):
         for planted in secrets.values():
             self.assertNotIn(planted, safe_json)
             self.assertNotIn(planted, rendered)
+
+    def test_labelled_free_text_secrets_are_redacted_without_masking_labels(self):
+        source = {
+            "evidence": (
+                "Authorization: Bearer planted-token-123; "
+                "FTP PASS planted-password-456"
+            ),
+            "description": "Bearer token presence and Basic authentication metadata.",
+        }
+        encoded = json.dumps(redact_sensitive(source))
+        self.assertNotIn("planted-token-123", encoded)
+        self.assertNotIn("planted-password-456", encoded)
+        self.assertIn("Bearer token presence", encoded)
+        self.assertIn("Basic authentication metadata", encoded)
 
 
 if __name__ == "__main__":

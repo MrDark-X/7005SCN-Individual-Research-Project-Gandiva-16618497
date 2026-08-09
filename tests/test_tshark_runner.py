@@ -45,6 +45,8 @@ class TsharkRunnerTests(unittest.TestCase):
         for call in mock_run.call_args_list:
             self.assertIsInstance(call.args[0], list)
             self.assertFalse(call.kwargs["shell"])
+        timeouts = [call.kwargs["timeout"] for call in mock_run.call_args_list]
+        self.assertTrue(all(timeout <= 120 for timeout in timeouts))
         primary_arguments = mock_run.call_args_list[0].args[0]
         self.assertIn("-T", primary_arguments)
         self.assertIn("fields", primary_arguments)

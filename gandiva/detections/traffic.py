@@ -157,7 +157,7 @@ def _protocol_findings(evidence: Sequence[TrafficEvidence]) -> list[Finding]:
                 "A recognizable private-key container marker was observed in captured plaintext traffic; key content was not retained.",
                 "Stop transmitting private keys, rotate the affected key material, and investigate the transfer path."))
         if item.payment_card_like_material_present:
-            candidates.append(("GDV-TRF-026", "Potential payment-card-like material observed", "high",
+            candidates.append(("GDV-TRF-026", "Potential payment-card-like material observed", "critical",
                 "Luhn-valid payment-card-like material was observed in captured plaintext traffic; the number was not retained and fraud is not inferred.",
                 "Prevent payment-card data transmission over plaintext channels and review applicable data-handling controls."))
         for finding_id, title, severity, description, recommendation in candidates:
@@ -181,13 +181,13 @@ def _protocol_findings(evidence: Sequence[TrafficEvidence]) -> list[Finding]:
 
 _V2_PASSIVE_PROTOCOLS = {
     "ldap": ("GDV-TRF-013", "Unencrypted LDAP traffic observed", "high", "LDAP application traffic was observed without a TLS record layer; payload content was not retained.", "Require LDAPS or StartTLS before transmitting LDAP authentication or directory data."),
-    "rdp": ("GDV-TRF-014", "RDP traffic observed", "informational", "RDP protocol traffic was observed; this presence finding does not imply insecure encryption or vulnerability.", "Restrict RDP to authorised management paths and enforce modern transport and authentication controls."),
-    "vnc": ("GDV-TRF-015", "VNC traffic observed", "medium", "VNC/RFB protocol traffic was observed without retaining screen or session content.", "Restrict VNC access and use a securely encrypted tunnel or TLS-capable deployment."),
+    "rdp": ("GDV-TRF-014", "RDP traffic observed", "medium", "RDP protocol traffic was observed; this presence finding does not imply insecure encryption or vulnerability.", "Restrict RDP to authorised management paths and enforce modern transport and authentication controls."),
+    "vnc": ("GDV-TRF-015", "VNC traffic observed", "high", "VNC/RFB protocol traffic was observed without retaining screen or session content.", "Restrict VNC access and use a securely encrypted tunnel or TLS-capable deployment."),
     "tftp": ("GDV-TRF-016", "TFTP traffic observed", "medium", "TFTP traffic was observed; transferred file content was not retained.", "Replace TFTP where possible or strictly isolate it to required provisioning networks."),
-    "sip": ("GDV-TRF-017", "SIP signalling observed", "informational", "SIP signalling was observed without retaining call or message content.", "Use protected SIP signalling where confidentiality is required and restrict signalling endpoints."),
-    "rtsp": ("GDV-TRF-018", "RTSP traffic observed", "informational", "RTSP control traffic was observed without retaining media or command content.", "Restrict RTSP endpoints and use protected transport and authentication where supported."),
-    "mqtt": ("GDV-TRF-019", "MQTT traffic observed without TLS", "medium", "MQTT protocol traffic was observed without a TLS record layer; message payloads were not retained.", "Require MQTT over TLS and authenticated, authorised broker access."),
-    "amqp": ("GDV-TRF-020", "AMQP traffic observed without TLS", "medium", "AMQP protocol traffic was observed without a TLS record layer; message content was not retained.", "Require AMQP over TLS and restrict broker access."),
+    "sip": ("GDV-TRF-017", "SIP signalling observed", "low", "SIP signalling was observed without retaining call or message content.", "Use protected SIP signalling where confidentiality is required and restrict signalling endpoints."),
+    "rtsp": ("GDV-TRF-018", "RTSP traffic observed", "medium", "RTSP control traffic was observed without retaining media or command content.", "Restrict RTSP endpoints and use protected transport and authentication where supported."),
+    "mqtt": ("GDV-TRF-019", "MQTT traffic observed without TLS", "high", "MQTT protocol traffic was observed without a TLS record layer; message payloads were not retained.", "Require MQTT over TLS and authenticated, authorised broker access."),
+    "amqp": ("GDV-TRF-020", "AMQP traffic observed without TLS", "high", "AMQP protocol traffic was observed without a TLS record layer; message content was not retained.", "Require AMQP over TLS and restrict broker access."),
     "imap": ("GDV-TRF-021", "Unencrypted IMAP traffic observed", "high", "IMAP traffic was observed without a TLS record layer; credentials, commands, and messages were not retained.", "Require IMAPS or StartTLS before authentication and mail access."),
 }
 
@@ -195,12 +195,12 @@ _V2_PASSIVE_PROTOCOLS = {
 def _reset_findings(
     evidence: Sequence[TrafficEvidence], threshold: int
 ) -> list[Finding]:
-    groups: dict[tuple[str, str], list[TrafficEvidence]] = defaultdict(list)
+    groups: dict[tuple[str, str, int | None], list[TrafficEvidence]] = defaultdict(list)
     for item in evidence:
         if item.transport_protocol == "tcp" and item.tcp_reset:
-            groups[(item.src_ip, item.dst_ip)].append(item)
+            groups[(item.src_ip, item.dst_ip, item.dst_port)].append(item)
     findings: list[Finding] = []
-    for (_source, _target), packets in groups.items():
+    for (_source, _target, _port), packets in groups.items():
         if len(packets) >= threshold:
             item = packets[0]
             findings.append(
