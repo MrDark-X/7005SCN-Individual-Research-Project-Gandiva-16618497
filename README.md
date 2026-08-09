@@ -1,16 +1,21 @@
-# Project Gandiva — Detection Matrix v2.0-dev
+# Project Gandiva — Detection Matrix v2.0
 
 Project Gandiva is an independent Python vulnerability-assessment prototype.
 Milestone 7 preserves all assessment and correlation capabilities and adds a
 pure presentation layer for HTML, Markdown, and CSV reports. It contains no
 exploitation, injection, brute force, CVE lookup, database storage, or GUI.
 
-Detection Matrix v2.0 development currently implements 80 of 120 frozen rules:
-all 47 v1.5 rules, 13 safe network checks in V2-A, 10 HTTP policy/cookie/CSP
-rules in V2-B1, and 10 bounded endpoint-exposure rules in V2-B2.
+Detection Matrix v2.0 implements and tests all 120 frozen rules: 21 network,
+37 web, 16 TLS, 26 passive-traffic, and 20 correlation rules. This retains all
+47 v1.5 rules and adds 73 conservatively gated v2 rules.
 See `docs/detection-matrix-v2.0.md` for
 the complete traceability matrix. These rules are not all exploitable
 vulnerabilities; many are informational observations or security indicators.
+
+The v2 additions include bounded, non-state-changing service checks; curated
+HTTP endpoint probes; normalized offline technology intelligence; expanded TLS
+and passive protocol evidence; and endpoint-aligned correlations. Cloud-specific
+assessment is outside v2.0 scope.
 
 ## Requirements
 

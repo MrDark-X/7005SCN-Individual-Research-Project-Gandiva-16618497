@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import ipaddress
 import logging
+import re
 from pathlib import Path
 import socket
 import ssl
@@ -52,6 +53,9 @@ class _Handshake:
     certificate_der: bytes
     version: str
     cipher: str
+    compression: bool | None = None
+    ocsp_stapled: bool | None = None
+    chain_length: int | None = None
 
 
 class TlsClient:
@@ -168,6 +172,11 @@ class TlsClient:
             certificate_verify_code=verify_code,
             certificate_verify_message=verify_message,
             certificate_verification_error=verification_exception,
+            chain_length=handshake.chain_length,
+            chain_complete=True if trusted is True else _chain_incomplete(verify_message, handshake.chain_length),
+            tls_compression=handshake.compression,
+            ocsp_stapled=handshake.ocsp_stapled,
+            forward_secrecy=_forward_secrecy(handshake.version, handshake.cipher),
             error=validation_error,
             **fields,
         )
@@ -198,11 +207,22 @@ class TlsClient:
                 raw_socket, server_hostname=endpoint.hostname
             ) as tls_socket:
                 cipher = tls_socket.cipher()
+                ssl_object = getattr(tls_socket, "_sslobj", None)
+                chain_getter = getattr(ssl_object, "get_unverified_chain", None)
+                try:
+                    chain = chain_getter() if callable(chain_getter) else None
+                    chain_length = len(chain) if chain is not None else None
+                except Exception:
+                    chain_length = None
+                ocsp_available = hasattr(tls_socket, "ocsp_response")
                 return _Handshake(
                     certificate=tls_socket.getpeercert(),
                     certificate_der=tls_socket.getpeercert(binary_form=True) or b"",
                     version=tls_socket.version() or "",
                     cipher=cipher[0] if cipher else "",
+                    compression=bool(tls_socket.compression()) if hasattr(tls_socket, "compression") else None,
+                    ocsp_stapled=bool(getattr(tls_socket, "ocsp_response", None)) if ocsp_available else None,
+                    chain_length=chain_length,
                 )
 
     def _probe_version(
@@ -297,7 +317,35 @@ def _certificate_fields(certificate: dict[str, Any]) -> dict[str, Any]:
         "certificate_not_before": not_before.isoformat() if not_before else "",
         "certificate_not_after": not_after.isoformat() if not_after else "",
         "certificate_days_remaining": days_remaining,
+        "public_key_algorithm": str(certificate.get("publicKeyAlgorithm", "")),
+        "public_key_bits": _optional_int(certificate.get("publicKeyBits")),
+        "signature_algorithm": str(certificate.get("signatureAlgorithm", "")),
     }
+
+
+def _optional_int(value: object) -> int | None:
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _chain_incomplete(message: str, length: int | None) -> bool | None:
+    lowered = message.lower()
+    if length == 1 and any(marker in lowered for marker in ("unable to get local issuer", "unable to verify the first certificate")):
+        return False
+    return None
+
+
+def _forward_secrecy(version: str, cipher: str) -> bool | None:
+    if version == "TLSv1.3":
+        return True
+    upper = cipher.upper()
+    if "ECDHE" in upper or re.search(r"(?:^|_)DHE(?:_|$)", upper):
+        return True
+    if upper.startswith(("AES", "CAMELLIA", "ARIA")) or "RSA_WITH" in upper:
+        return False
+    return None
 
 
 def _certificate_datetime(value: object) -> datetime | None:

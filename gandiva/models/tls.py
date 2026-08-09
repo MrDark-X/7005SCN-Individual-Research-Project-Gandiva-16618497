@@ -36,6 +36,14 @@ class TlsEvidence:
     certificate_verify_code: int | None = None
     certificate_verify_message: str = ""
     certificate_verification_error: str = ""
+    public_key_algorithm: str = ""
+    public_key_bits: int | None = None
+    signature_algorithm: str = ""
+    chain_length: int | None = None
+    chain_complete: bool | None = None
+    tls_compression: bool | None = None
+    ocsp_stapled: bool | None = None
+    forward_secrecy: bool | None = None
     error: str | None = None
 
     def to_dict(self) -> dict[str, Any]:

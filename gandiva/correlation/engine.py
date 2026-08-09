@@ -23,7 +23,9 @@ def correlate_assessment(report: Mapping[str, Any]) -> list[dict[str, Any]]:
     correlations: list[CorrelatedFinding] = []
     evaluators: tuple[Callable[[_Context], list[CorrelatedFinding]], ...] = (
         _plaintext_http, _ftp, _telnet, _deprecated_tls, _web_hardening,
-        _tls_identity, _smb1, _resets,
+        _tls_identity, _smb1, _resets, _admin_page, _auth_weak_transport,
+        _smtp_relay, _smb_active_weaknesses, _unauthenticated_services,
+        _management_capabilities, _auth_cookie, _intelligence, _active_passive_credentials,
     )
     for evaluator in evaluators:
         try:
@@ -48,6 +50,9 @@ class _Context:
         self.traffic = self._records("traffic_assessments")
         self.http = self._records("http_assessments")
         self.tls = self._records("tls_assessments")
+        self.network_checks = self._records("network_checks")
+        self.technologies = self._records("technology_fingerprints")
+        self.intelligence = self._records("intelligence_matches")
 
     def _records(self, name: str) -> list[Mapping[str, Any]]:
         value = self.report.get(name, [])
@@ -242,6 +247,163 @@ def _resets(c: _Context) -> list[CorrelatedFinding]:
                 "Failure activity maps to the same exposed endpoint; it does not prove malicious activity.",
                 1 + _traffic_count(c, target, port, {"tcp_reset"})))
     return results
+
+
+def _admin_page(c: _Context) -> list[CorrelatedFinding]:
+    """Correlate explicit administrative-service and product-page evidence."""
+    results = []
+    for page in _findings(c, "GDV-WEB-036"):
+        target, port = c.target(page.get("target")), _port(page.get("port"))
+        if port is None or not c.matching_findings("GDV-NET-008", target, port):
+            continue
+        results.append(_build("GDV-COR-009", target, port, "tcp", "high", "high",
+            [("nmap", "GDV-NET-008", "Administrative service exposed on the assessed interface"),
+             ("http", "GDV-WEB-036", "Product-specific management platform identified")],
+            "Independent service and product-specific web evidence align on the same endpoint.", 2))
+    return results
+
+
+def _auth_weak_transport(c: _Context) -> list[CorrelatedFinding]:
+    results = []
+    weak_ids = {"GDV-WEB-001", "GDV-TLS-004", "GDV-TLS-005", "GDV-TLS-006", "GDV-TLS-014"}
+    for endpoint in c.http:
+        target, port = c.target(endpoint.get("target")), _port(endpoint.get("port"))
+        if port is None or not _auth_context(endpoint):
+            continue
+        weak = [item for item in c.findings if _text(item.get("finding_id")) in weak_ids
+                and c.target(item.get("target")) == target and _port(item.get("port")) == port]
+        if not weak:
+            continue
+        item = weak[0]
+        results.append(_build("GDV-COR-010", target, port, _text(endpoint.get("scheme")) or "http",
+            "high", "high", [("http", "authentication-endpoint", "Authentication-related endpoint identified"),
+                              (_text(item.get("source")) or "assessment", _text(item.get("finding_id")),
+                               _text(item.get("title")) or "Weak transport protection")],
+            "Authentication context and weak transport evidence align on the same endpoint.", 2))
+    return results
+
+
+def _smtp_relay(c: _Context) -> list[CorrelatedFinding]:
+    return _paired_findings(c, "GDV-COR-011", "GDV-NET-007", "GDV-NET-020", "smtp", "critical",
+        "A risky SMTP exposure and safely confirmed relay envelope acceptance align.")
+
+
+def _smb_active_weaknesses(c: _Context) -> list[CorrelatedFinding]:
+    return _paired_findings(c, "GDV-COR-012", "GDV-NET-010", "GDV-NET-011", "smb", "critical",
+        "Two independently assessed SMB configuration weaknesses affect the same endpoint.")
+
+
+def _unauthenticated_services(c: _Context) -> list[CorrelatedFinding]:
+    results = []
+    specs = (("GDV-COR-013", "GDV-NET-007", "GDV-NET-014", "redis"),
+             ("GDV-COR-014", "GDV-NET-007", "GDV-NET-015", "mongodb"))
+    for correlation_id, exposure_id, check_id, protocol in specs:
+        results.extend(_paired_findings(c, correlation_id, exposure_id, check_id, protocol, "critical",
+            "Service exposure and confirmed unauthenticated metadata capability align on one endpoint."))
+    return results
+
+
+def _management_capabilities(c: _Context) -> list[CorrelatedFinding]:
+    results = []
+    specs = {
+        "docker_api": ("GDV-COR-015", "GDV-NET-017", "management_capability_confirmed", "critical"),
+        "kubernetes_api": ("GDV-COR-016", "GDV-NET-018", "anonymous_capability_confirmed", "high"),
+        "elasticsearch_api": ("GDV-COR-017", "GDV-NET-016", "unrestricted_api_confirmed", "high"),
+    }
+    for check in c.network_checks:
+        spec = specs.get(_text(check.get("check_type")))
+        metadata = check.get("metadata")
+        if spec is None or not isinstance(metadata, Mapping) or metadata.get(spec[2]) is not True:
+            continue
+        target, port = c.target(check.get("target")), _port(check.get("port"))
+        if port is None or not c.matching_findings(spec[1], target, port):
+            continue
+        results.append(_build(spec[0], target, port, "tcp", spec[3], "confirmed",
+            [("nmap", spec[1], "Service API exposure identified"),
+             ("safe-check", spec[2], "Non-mutating capability check explicitly confirmed access")],
+            "The service finding and explicit bounded capability result refer to the same endpoint.", 2))
+    return results
+
+
+def _auth_cookie(c: _Context) -> list[CorrelatedFinding]:
+    results = []
+    cookie_ids = {"GDV-WEB-010", "GDV-WEB-011", "GDV-WEB-018", "GDV-WEB-019"}
+    for endpoint in c.http:
+        target, port = c.target(endpoint.get("target")), _port(endpoint.get("port"))
+        if port is None or not _auth_context(endpoint):
+            continue
+        weaknesses = [item for item in c.findings if _text(item.get("finding_id")) in cookie_ids
+                      and c.target(item.get("target")) == target and _port(item.get("port")) == port]
+        if weaknesses:
+            severe = any(_text(item.get("finding_id")) == "GDV-WEB-019" for item in weaknesses)
+            results.append(_build("GDV-COR-018", target, port, _text(endpoint.get("scheme")) or "http",
+                "high" if severe else "medium", "high",
+                [("http", "authentication-endpoint", "Authentication or session endpoint context identified")]
+                + [("http", _text(item.get("finding_id")), _text(item.get("title"))) for item in weaknesses],
+                "Session-cookie weakness evidence applies to the same authentication endpoint.",
+                1 + len(weaknesses)))
+    return results
+
+
+def _intelligence(c: _Context) -> list[CorrelatedFinding]:
+    results = []
+    for match in c.intelligence:
+        fingerprint = match.get("fingerprint")
+        if (_text(match.get("status")) != "exact_match" or _text(match.get("confidence")) != "high"
+                or not isinstance(fingerprint, Mapping) or not _text(match.get("reference_id"))):
+            continue
+        target, port = c.target(fingerprint.get("target")), _port(fingerprint.get("port"))
+        if port is None:
+            continue
+        product, version = _text(fingerprint.get("product")), _text(fingerprint.get("version"))
+        if not product or not version:
+            continue
+        results.append(_build("GDV-COR-019", target, port, "tcp", _text(match.get("severity")) or "medium",
+            "high", [("fingerprint", "technology", f"{product} {version} identified"),
+                     ("offline-intelligence", _text(match.get("reference_id")), "Exact offline intelligence match")],
+            "An exact normalized product/version match was found in the offline provider.", 2))
+    return results
+
+
+def _active_passive_credentials(c: _Context) -> list[CorrelatedFinding]:
+    results = []
+    # HTTP Basic, FTP and Telnet already have richer dedicated correlations.
+    credential_ids = {"GDV-TRF-008", "GDV-TRF-021", "GDV-TRF-022",
+                      "GDV-TRF-023", "GDV-TRF-024"}
+    for passive in c.findings:
+        finding_id = _text(passive.get("finding_id"))
+        target, port = c.target(passive.get("target")), _port(passive.get("port"))
+        if finding_id not in credential_ids or port is None or (target, port) not in c.services:
+            continue
+        results.append(_build("GDV-COR-020", target, port, "tcp", "high", "confirmed",
+            [("nmap", "GDV-NET-002", f"Active scan identified open service port {port}"),
+             ("tshark", finding_id, "Authentication material presence observed; value redacted")],
+            "Direct passive credential evidence maps to the same actively exposed endpoint.",
+            1 + _traffic_count(c, target, port, set())))
+    return results
+
+
+def _paired_findings(c: _Context, correlation_id: str, first_id: str, second_id: str,
+                     protocol: str, severity: str, reason: str) -> list[CorrelatedFinding]:
+    results = []
+    for second in _findings(c, second_id):
+        target, port = c.target(second.get("target")), _port(second.get("port"))
+        if port is not None and c.matching_findings(first_id, target, port):
+            results.append(_build(correlation_id, target, port, protocol, severity, "confirmed",
+                [("network", first_id, "Active service exposure identified"),
+                 ("safe-check", second_id, "Bounded configuration check confirmed the condition")],
+                reason, 2))
+    return results
+
+
+def _auth_context(endpoint: Mapping[str, Any]) -> bool:
+    url = _text(endpoint.get("final_url")) or _text(endpoint.get("url"))
+    path = url.lower().split("?", 1)[0]
+    if any(token in path for token in ("/login", "/signin", "/sign-in", "/auth", "/session")):
+        return True
+    cookies = endpoint.get("cookies", [])
+    return isinstance(cookies, list) and any(
+        isinstance(item, Mapping) and item.get("likely_session") is True for item in cookies)
 
 
 def _findings(c: _Context, finding_id: str) -> Iterable[Mapping[str, Any]]:

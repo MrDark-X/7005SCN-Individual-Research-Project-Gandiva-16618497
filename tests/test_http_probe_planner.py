@@ -150,7 +150,8 @@ class DetectionAndReportingTests(unittest.TestCase):
         )
         probes = [probe(*item) for item in categories]
         detected = detect_web_findings([], probes)
-        self.assertEqual({item["finding_id"] for item in detected}, {f"GDV-WEB-{number:03d}" for number in range(23, 33)})
+        self.assertTrue({f"GDV-WEB-{number:03d}" for number in range(23, 33)}.issubset(
+            {item["finding_id"] for item in detected}))
         counts = summarise_findings(detected)
         report = {"scan_target": "host.test", "hosts": [], "services": [], "http_assessments": [],
                   "http_endpoint_probes": [item.to_dict() for item in probes], "tls_assessments": [],

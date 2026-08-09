@@ -3,10 +3,12 @@
 import logging
 import re
 from typing import Any, Final, Mapping, Sequence
+from urllib.parse import urlsplit
 
 from gandiva.models.finding import Finding
 from gandiva.models.http import HttpResponseEvidence, WebEndpoint
 from gandiva.models.http_probe import EndpointProbeEvidence
+from gandiva.intelligence.models import TechnologyFingerprint
 CORS_TEST_ORIGIN = "https://gandiva.invalid"
 
 LOGGER = logging.getLogger(__name__)
@@ -91,6 +93,8 @@ def detect_web_findings(
         findings.extend(_v2_b1_findings(assessment))
 
     findings.extend(_endpoint_probe_findings(endpoint_probes))
+    fingerprints = fingerprint_web_technologies(assessments, endpoint_probes)
+    findings.extend(_technology_findings(fingerprints))
 
     LOGGER.info("Generated %d web findings", len(findings))
     return [finding.to_dict() for finding in findings]
@@ -420,7 +424,126 @@ def _v2_b1_findings(assessment: HttpResponseEvidence) -> list[Finding]:
         findings.append(_method_finding(assessment, "GDV-WEB-021", "PUT"))
     if "DELETE" in methods:
         findings.append(_method_finding(assessment, "GDV-WEB-022", "DELETE"))
+    findings.extend(_sensitive_cache_findings(assessment))
     return findings
+
+
+_SERVER_TECH = {
+    "apache": "Apache", "nginx": "nginx", "microsoft-iis": "Microsoft IIS",
+    "iis": "Microsoft IIS", "tomcat": "Tomcat", "jetty": "Jetty",
+    "lighttpd": "Lighttpd", "openresty": "OpenResty", "gunicorn": "Gunicorn",
+}
+
+
+def fingerprint_web_technologies(
+    assessments: Sequence[HttpResponseEvidence], endpoint_probes: Sequence[EndpointProbeEvidence] = (),
+) -> list[TechnologyFingerprint]:
+    """Normalize conservative web technology signals without vulnerability inference."""
+    found: dict[tuple[str, int, str], TechnologyFingerprint] = {}
+    for assessment in assessments:
+        if not assessment.available:
+            continue
+        headers = {str(key).lower(): str(value) for key, value in assessment.response_headers.items()}
+        body = assessment.response_body.lower()
+        server = assessment.server_header.strip()
+        combined_server = f"{server} {headers.get('via', '')}".lower()
+        for token, product in _SERVER_TECH.items():
+            if token in combined_server:
+                version_match = re.search(rf"{re.escape(token)}[/ ]v?([0-9][A-Za-z0-9._-]*)", combined_server)
+                _put_fingerprint(found, TechnologyFingerprint(product, version_match.group(1) if version_match else "",
+                    confidence="high" if token in server.lower() else "medium", evidence_sources=("server_header",) if token in server.lower() else ("via_header",),
+                    category="web_server", target=assessment.target, port=assessment.port))
+        framework_signals = (
+            ("Express", "express", "x-powered-by", "express"),
+            ("ASP.NET", "asp.net", "x-powered-by", "asp.net"),
+            ("ASP.NET", "asp.net", "x-aspnet-version", ""),
+            ("Flask", "flask", "server", "werkzeug"),
+        )
+        for product, _name, header, marker in framework_signals:
+            value = server if header == "server" else headers.get(header, "")
+            if value and (not marker or marker in value.lower()):
+                _put_fingerprint(found, TechnologyFingerprint(product, confidence="high",
+                    evidence_sources=(f"http_header:{header}",), category="framework", target=assessment.target, port=assessment.port))
+        cookie_names = {cookie.name.lower() for cookie in assessment.cookies}
+        if "csrftoken" in cookie_names and "sessionid" in cookie_names:
+            _put_fingerprint(found, TechnologyFingerprint("Django", confidence="high", evidence_sources=("cookie_names",), category="framework", target=assessment.target, port=assessment.port))
+        if "asp.net_sessionid" in cookie_names:
+            _put_fingerprint(found, TechnologyFingerprint("ASP.NET", confidence="high", evidence_sources=("cookie_name",), category="framework", target=assessment.target, port=assessment.port))
+        generator = re.search(r"<meta[^>]+name=[\"']generator[\"'][^>]+content=[\"']([^\"']+)", body, re.I)
+        generator_value = generator.group(1) if generator else ""
+        cms_signatures = {
+            "WordPress": ("rel=\"https://api.w.org/\"" in body
+                          or "rel='https://api.w.org/'" in body
+                          or ("wp-emoji-release.min.js" in body and "/wp-includes/" in body)),
+            "Drupal": "data-drupal-selector" in body and "drupal-settings-json" in body,
+            "Joomla": "/media/system/js/" in body and "option=com_" in body,
+        }
+        for product in ("WordPress", "Drupal", "Joomla"):
+            generator_match = product.lower() in generator_value.lower()
+            if generator_match or cms_signatures[product]:
+                version = ""
+                match = re.search(rf"{product}\s+([0-9][0-9.]*)", generator_value, re.I)
+                if match:
+                    version = match.group(1)
+                _put_fingerprint(found, TechnologyFingerprint(product, version, confidence="high" if generator_match else "medium",
+                    evidence_sources=("html_generator",) if generator_match else ("html_markers",), category="cms", target=assessment.target, port=assessment.port))
+        page = _page_signature(assessment)
+        if page:
+            for product in ("Jenkins", "Grafana", "Kibana", "phpMyAdmin", "GitLab", "SonarQube"):
+                if product.lower() in page[0].lower() or product.lower() in body:
+                    _put_fingerprint(found, TechnologyFingerprint(product, confidence="high", evidence_sources=("product_specific_page",),
+                        category="platform", target=assessment.target, port=assessment.port))
+        if "x-jenkins" in headers:
+            _put_fingerprint(found, TechnologyFingerprint("Jenkins", headers["x-jenkins"][:64], confidence="high",
+                evidence_sources=("http_header:x-jenkins",), category="platform", target=assessment.target, port=assessment.port))
+    for probe in endpoint_probes:
+        if probe.exposure_category == "actuator" and probe.signature:
+            _put_fingerprint(found, TechnologyFingerprint("Spring Boot", confidence="high", evidence_sources=("actuator_signature",),
+                category="framework", target=probe.target, port=probe.port))
+    return list(found.values())
+
+
+def _put_fingerprint(found: dict[tuple[str, int, str], TechnologyFingerprint], item: TechnologyFingerprint) -> None:
+    key = (item.target, item.port or 0, item.product.lower())
+    ranking = {"low": 0, "medium": 1, "high": 2}
+    if key not in found or ranking.get(item.confidence, 0) > ranking.get(found[key].confidence, 0):
+        found[key] = item
+
+
+def _technology_findings(fingerprints: Sequence[TechnologyFingerprint]) -> list[Finding]:
+    ids = {"web_server": ("GDV-WEB-033", "Web server technology identified"),
+           "framework": ("GDV-WEB-034", "Web application framework identified"),
+           "cms": ("GDV-WEB-035", "Content-management platform identified"),
+           "platform": ("GDV-WEB-036", "Administrative or development platform identified")}
+    result = []
+    for item in fingerprints:
+        if item.category not in ids:
+            continue
+        finding_id, title = ids[item.category]
+        version = f" {item.version}" if item.version else ""
+        result.append(Finding(finding_id, title,
+            "A normalized technology fingerprint was identified; product presence does not imply a vulnerability.",
+            item.target, item.port, "tcp", "informational", item.confidence, "http-fingerprint",
+            f"Technology: {item.product}{version}; evidence sources: {', '.join(item.evidence_sources)}.",
+            "Maintain identified technology on a supported release and confirm the fingerprint during asset review."))
+    return result
+
+
+def _sensitive_cache_findings(assessment: HttpResponseEvidence) -> list[Finding]:
+    headers = {str(key).lower(): str(value).lower() for key, value in assessment.response_headers.items()}
+    page = _page_signature(assessment)
+    path = urlsplit(assessment.final_url).path.lower() if assessment.final_url else ""
+    session_context = any(cookie.likely_session and not cookie.deletion for cookie in assessment.cookies)
+    sensitive = session_context or bool(page and page[1] == "medium") or bool(re.search(r"/(?:login|signin|auth|account|admin)(?:/|$)", path))
+    cache = headers.get("cache-control", "")
+    protected = "no-store" in cache or "private" in cache or headers.get("pragma", "") == "no-cache"
+    if not sensitive or protected:
+        return []
+    return [_finding(assessment, finding_id="GDV-WEB-037", title="Sensitive response missing cache controls",
+        description="A session, authentication, or management response lacks defensive cache directives; this does not prove sensitive data was cached.",
+        severity="medium" if session_context else "low", confidence="medium",
+        evidence="Sensitive response context was observed without Cache-Control no-store/private or Pragma no-cache.",
+        recommendation="Apply suitable no-store or private cache controls to authentication, session, and administrative responses.")]
 
 
 def _csp_directives_with(directives: Mapping[str, Any], token: str, applicable: tuple[str, ...]) -> list[str]:

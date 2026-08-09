@@ -13,6 +13,16 @@ _SENSITIVE_KEYS: Final[frozenset[str]] = frozenset(
         "proxy-authorization",
         "cookie",
         "set-cookie",
+        "token",
+        "bearer",
+        "jwt",
+        "api-key",
+        "apikey",
+        "secret",
+        "private-key",
+        "credential",
+        "smtp-auth",
+        "ftp-pass",
     }
 )
 

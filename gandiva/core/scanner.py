@@ -5,7 +5,7 @@ import json
 import logging
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, Sequence
 
 from gandiva import DETECTION_MATRIX_VERSION
 from gandiva.correlation.engine import correlate_assessment
@@ -14,12 +14,15 @@ from gandiva.core.network_checks import run_network_checks
 from gandiva.core.traffic import assess_traffic
 from gandiva.detections.network import detect_network_findings, summarise_findings
 from gandiva.detections.tls import detect_tls_findings, discover_tls_endpoints
-from gandiva.detections.web import detect_web_findings, discover_web_endpoints
+from gandiva.detections.web import detect_web_findings, discover_web_endpoints, fingerprint_web_technologies
 from gandiva.integrations.http_client import HttpClient, HttpClientConfig
 from gandiva.integrations.http_probe_planner import HttpProbePlanner, ProbePlannerConfig
 from gandiva.integrations.nmap_parser import parse_nmap_xml
 from gandiva.integrations.nmap_runner import NmapRunner
 from gandiva.integrations.tls_client import TlsClient, TlsClientConfig
+from gandiva.intelligence.matcher import IntelligenceMatcher
+from gandiva.intelligence.models import IntelligenceRecord
+from gandiva.intelligence.provider import FixtureIntelligenceProvider
 from gandiva.utils.redaction import redact_sensitive
 
 LOGGER = logging.getLogger(__name__)
@@ -46,6 +49,7 @@ def discover_target(
     network_check_timeout: float = 3.0,
     http_probe_max_requests: int = 40,
     http_probe_max_response_bytes: int = 64 * 1024,
+    intelligence_records: Sequence[IntelligenceRecord] = (),
 ) -> dict[str, Any]:
     """Run Nmap, HTTP, and TLS assessment and persist the unified report."""
     validated = validate_target(target)
@@ -128,6 +132,13 @@ def discover_target(
         assessment.to_dict() for assessment in http_evidence
     ]
     result["http_endpoint_probes"] = [probe.to_dict() for probe in endpoint_probes]
+    fingerprints = fingerprint_web_technologies(http_evidence, endpoint_probes)
+    result["technology_fingerprints"] = [item.to_dict() for item in fingerprints]
+    matcher = IntelligenceMatcher(FixtureIntelligenceProvider(intelligence_records))
+    result["intelligence_matches"] = [
+        match.to_dict() for match in (matcher.match(item) for item in fingerprints)
+        if match.status != "unknown"
+    ]
     result["tls_assessments"] = [
         assessment.to_dict() for assessment in tls_evidence
     ]

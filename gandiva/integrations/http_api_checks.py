@@ -23,7 +23,7 @@ class HttpMetadataCheck:
             kwargs["context"] = ssl.create_default_context()
         connection = connection_class(target, port, **kwargs)
         try:
-            connection.request("GET", path, headers={"User-Agent": "Project-Gandiva/2.0-dev", "Accept": "application/json", "Connection": "close"})
+            connection.request("GET", path, headers={"User-Agent": "Project-Gandiva/2.0", "Accept": "application/json", "Connection": "close"})
             response = connection.getresponse()
             headers = {name.lower(): value for name, value in response.getheaders()}
             return response.status, headers, response.read(MAX_API_RESPONSE + 1)[:MAX_API_RESPONSE]

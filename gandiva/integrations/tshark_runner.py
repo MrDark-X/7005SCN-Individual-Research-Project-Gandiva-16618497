@@ -86,6 +86,18 @@ class TsharkRunner:
         markers = "".join(f"http_basic\t{frame}\n" for frame in basic_frames)
         markers += "".join(f"telnet_data\t{frame}\n" for frame in telnet_frames)
         markers += "".join(f"smtp_auth\t{frame}\n" for frame in smtp_auth_frames)
+        presence_filters = {
+            "ntlm_auth": "ntlmssp",
+            "digest_auth": 'http.authorization matches "(?i)^Digest\\s"',
+            "negotiate_auth": 'http.authorization matches "(?i)^Negotiate\\s"',
+            "bearer_token": 'http.authorization matches "(?i)^Bearer\\s"',
+            "jwt": 'http.authorization matches "(?i)^Bearer\\s+[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+"',
+            "api_key": 'http.request.line matches "(?i)^(X-API-Key|Api-Key):"',
+            "private_key": 'tcp contains "BEGIN PRIVATE KEY" or tcp contains "BEGIN RSA PRIVATE KEY"',
+        }
+        for marker, display_filter in presence_filters.items():
+            markers += "".join(f"{marker}\t{frame}\n" for frame in self._frame_numbers(base, display_filter))
+        markers += "".join(f"payment_card\t{frame}\n" for frame in self._payment_card_frames(base))
         return TsharkOutput(packet_fields=packet_fields, sensitive_frame_markers=markers)
 
     def capture(
@@ -142,6 +154,24 @@ class TsharkRunner:
             if line.strip().isdigit()
         ]
 
+    def _payment_card_frames(self, base: list[str]) -> list[str]:
+        """Transiently inspect candidate data bytes and retain only Luhn-valid frame IDs."""
+        output = self._run([*base, "-Y", 'data.data matches "[0-9][0-9 -]{11,21}[0-9]"',
+                            "-T", "fields", "-E", "separator=\t", "-e", "frame.number", "-e", "data.data"],
+                           self.analysis_timeout)
+        frames = []
+        for line in output.splitlines()[:10000]:
+            frame, separator, hex_data = line.partition("\t")
+            if not separator or not frame.isdigit():
+                continue
+            try:
+                text = bytes.fromhex(hex_data.replace(":", "")).decode("ascii", errors="ignore")
+            except ValueError:
+                continue
+            if _contains_luhn_card(text):
+                frames.append(frame)
+        return frames
+
     def _run(self, arguments: list[str], timeout: float) -> str:
         """Run one TShark command without a shell."""
         try:
@@ -185,3 +215,25 @@ def _safe_diagnostic(value: str) -> str:
     value = re.sub(r"(?i)\bAUTH\s+(LOGIN|PLAIN|CRAM-MD5)(?:\s+\S+)?", r"AUTH \1 [REDACTED]", value)
     compact = " ".join(value.split())
     return compact[:500] or "No error details were provided."
+
+
+def _contains_luhn_card(value: str) -> bool:
+    """Recognize plausible 13–19 digit card material without returning the number."""
+    for match in re.finditer(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)", value):
+        digits = re.sub(r"\D", "", match.group())
+        if 13 <= len(digits) <= 19 and _luhn_valid(digits):
+            return True
+    return False
+
+
+def _luhn_valid(digits: str) -> bool:
+    total = 0
+    parity = len(digits) % 2
+    for index, character in enumerate(digits):
+        number = int(character)
+        if index % 2 == parity:
+            number *= 2
+            if number > 9:
+                number -= 9
+        total += number
+    return total % 10 == 0

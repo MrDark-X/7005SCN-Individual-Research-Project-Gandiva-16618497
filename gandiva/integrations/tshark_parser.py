@@ -129,6 +129,14 @@ def _parse_packet(
         username_present=username_present,
         password_present=password_present,
         smtp_auth_present=smtp_auth,
+        ntlm_auth_present=frame_number in markers["ntlm_auth"],
+        digest_auth_present=frame_number in markers["digest_auth"],
+        negotiate_auth_present=frame_number in markers["negotiate_auth"],
+        bearer_token_present=frame_number in markers["bearer_token"],
+        jwt_present=frame_number in markers["jwt"],
+        api_key_present=frame_number in markers["api_key"],
+        private_key_material_present=frame_number in markers["private_key"],
+        payment_card_like_material_present=frame_number in markers["payment_card"],
         tls_active=tls_active,
         tls_version=tls_version,
         tls_handshake_protocol=values["tls.handshake.version"],
@@ -144,7 +152,8 @@ def _parse_packet(
 
 def _parse_markers(value: str) -> dict[str, set[int]]:
     """Parse safe marker names and frame numbers."""
-    markers = {"http_basic": set(), "telnet_data": set(), "smtp_auth": set()}
+    markers = {name: set() for name in ("http_basic", "telnet_data", "smtp_auth", "ntlm_auth",
+        "digest_auth", "negotiate_auth", "bearer_token", "jwt", "api_key", "private_key", "payment_card")}
     for line in value.splitlines():
         marker, separator, frame = line.partition("\t")
         if separator and marker in markers and frame.isdigit():
@@ -169,9 +178,17 @@ def _application_protocol(protocols: list[str], column: str) -> str:
         return "dns"
     if "smtp" in protocols:
         return "smtp"
-    for candidate in ("http", "ftp", "telnet", "pop3", "smb", "dns", "smtp", "tls"):
+    protocol_aliases = {
+        "ldap": "ldap", "rdp": "rdp", "tpkt": "rdp", "rfb": "vnc", "vnc": "vnc",
+        "tftp": "tftp", "sip": "sip", "rtsp": "rtsp", "mqtt": "mqtt",
+        "amqp": "amqp", "imap": "imap",
+    }
+    for token, normalized in protocol_aliases.items():
+        if token in protocols:
+            return normalized
+    for candidate in ("http", "ftp", "telnet", "pop3", "smb", "dns", "smtp", "tls", "ldap", "rdp", "rfb", "vnc", "tftp", "sip", "rtsp", "mqtt", "amqp", "imap"):
         if candidate in column:
-            return "smb1" if candidate == "smb" else candidate
+            return {"smb": "smb1", "rfb": "vnc"}.get(candidate, candidate)
     return ""
 
 

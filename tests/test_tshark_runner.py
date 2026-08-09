@@ -34,6 +34,7 @@ class TsharkRunnerTests(unittest.TestCase):
             subprocess.CompletedProcess([], 0, stdout="7\n", stderr=""),
             subprocess.CompletedProcess([], 0, stdout="9\n", stderr=""),
             subprocess.CompletedProcess([], 0, stdout="11\n", stderr=""),
+            *[subprocess.CompletedProcess([], 0, stdout="", stderr="") for _ in range(8)],
         ]
         with tempfile.NamedTemporaryFile(suffix=".pcapng") as capture:
             result = TsharkRunner().analyse_file(Path(capture.name))

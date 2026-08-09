@@ -84,6 +84,8 @@ def detect_tls_findings(
             findings.append(_weak_cipher(assessment, weak_ciphers))
         if days is not None and 0 <= days <= expiry_warning_days:
             findings.append(_expiring_certificate(assessment, expiry_warning_days))
+        findings.extend(_v2_tls_findings(assessment))
+    findings.extend(_identity_inconsistency_findings(assessments))
     LOGGER.info("Generated %d TLS findings", len(findings))
     return [finding.to_dict() for finding in findings]
 
@@ -223,6 +225,64 @@ def _finding(
 def _is_weak_cipher(cipher: str) -> bool:
     """Apply the deliberately narrow legacy-cipher name rule set."""
     return _WEAK_CIPHER.search(cipher) is not None
+
+
+def _v2_tls_findings(item: TlsEvidence) -> list[Finding]:
+    result = []
+    algorithm = item.public_key_algorithm.strip().lower()
+    signature = item.signature_algorithm.strip().lower().replace("_", "-")
+    if algorithm == "rsa" and item.public_key_bits is not None and item.public_key_bits < 2048:
+        result.append(_finding(item, finding_id="GDV-TLS-008", title="RSA certificate key below 2048 bits",
+            description="The certificate uses an RSA public key below the configured 2048-bit minimum.", severity="high", confidence="high",
+            evidence_text=f"RSA public key size: {item.public_key_bits} bits.", recommendation="Replace the certificate with one using an RSA key of at least 2048 bits or an appropriate modern EC key."))
+    if "sha1" in signature or "sha-1" in signature:
+        result.append(_finding(item, finding_id="GDV-TLS-009", title="SHA-1 certificate signature",
+            description="The certificate signature algorithm uses SHA-1.", severity="high", confidence="high", evidence_text=f"Signature algorithm: {item.signature_algorithm}.",
+            recommendation="Replace the certificate with one signed using SHA-256 or stronger."))
+    elif "md5" in signature:
+        result.append(_finding(item, finding_id="GDV-TLS-010", title="MD5 certificate signature",
+            description="The certificate signature algorithm uses MD5.", severity="critical", confidence="high", evidence_text=f"Signature algorithm: {item.signature_algorithm}.",
+            recommendation="Immediately replace the certificate with one using a modern signature algorithm."))
+    elif any(token in signature for token in ("md2", "md4")):
+        result.append(_finding(item, finding_id="GDV-TLS-011", title="Other weak certificate signature algorithm",
+            description="The certificate uses an algorithm from Gandiva's conservative weak-signature list.", severity="high", confidence="high", evidence_text=f"Signature algorithm: {item.signature_algorithm}.",
+            recommendation="Replace the certificate with one using SHA-256 or a stronger approved signature algorithm."))
+    if item.chain_complete is False:
+        result.append(_finding(item, finding_id="GDV-TLS-012", title="Incomplete TLS certificate chain",
+            description="Certificate-chain evidence indicates that required intermediate certificates were not supplied.", severity="medium", confidence="high", evidence_text=f"Observed chain length: {item.chain_length if item.chain_length is not None else 'unknown'}; chain marked incomplete.",
+            recommendation="Configure the service to present the complete leaf and intermediate certificate chain."))
+    if item.tls_compression is True:
+        result.append(_finding(item, finding_id="GDV-TLS-013", title="TLS compression enabled",
+            description="TLS-level compression was negotiated; this is distinct from HTTP content compression.", severity="medium", confidence="high", evidence_text="TLS socket reported negotiated protocol compression.",
+            recommendation="Disable TLS-level compression."))
+    if item.forward_secrecy is False:
+        result.append(_finding(item, finding_id="GDV-TLS-014", title="Forward secrecy unavailable",
+            description="Negotiated cipher evidence indicates a non-ephemeral key exchange without forward secrecy.", severity="medium", confidence="high", evidence_text=f"Negotiated cipher: {item.negotiated_cipher}.",
+            recommendation="Prefer TLS 1.3 or ECDHE/DHE cipher suites that provide forward secrecy."))
+    if item.ocsp_stapled is False and item.certificate_trusted is True:
+        result.append(_finding(item, finding_id="GDV-TLS-015", title="OCSP stapling absent",
+            description="The trusted certificate service did not provide an OCSP staple; this is an informational revocation-checking hardening observation.", severity="low", confidence="high", evidence_text="No stapled OCSP response was observed during the TLS handshake.",
+            recommendation="Consider enabling OCSP stapling where supported and operationally appropriate."))
+    return result
+
+
+def _identity_inconsistency_findings(assessments: Sequence[TlsEvidence]) -> list[Finding]:
+    groups: dict[tuple[str, str], list[TlsEvidence]] = {}
+    for item in assessments:
+        if item.certificate_subject:
+            groups.setdefault((item.target, item.hostname), []).append(item)
+    result = []
+    for items in groups.values():
+        subjects = {item.certificate_subject for item in items}
+        if len(items) < 2 or len(subjects) < 2:
+            continue
+        first = items[0]
+        ports = sorted(item.port for item in items)
+        result.append(_finding(first, finding_id="GDV-TLS-016", title="Certificate identity inconsistent across endpoints",
+            description="Comparable TLS endpoints for the same target and hostname presented different certificate subject identities.", severity="medium", confidence="medium",
+            evidence_text=f"Different certificate subjects observed across ports: {', '.join(map(str, ports))}.",
+            recommendation="Review certificate deployment across the host and confirm that each endpoint presents the intended identity."))
+    return result
 
 
 def _port_number(value: object) -> int:

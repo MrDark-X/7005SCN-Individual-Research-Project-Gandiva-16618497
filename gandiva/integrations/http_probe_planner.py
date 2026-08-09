@@ -52,7 +52,7 @@ class ProbePlannerConfig:
     read_timeout: float = 10.0
     max_probes: int = DEFAULT_MAX_PROBES
     max_response_bytes: int = MAX_PROBE_BYTES
-    user_agent: str = "Project-Gandiva/2.0-dev"
+    user_agent: str = "Project-Gandiva/2.0"
     allow_untrusted_tls: bool = False
 
     def validate(self) -> None:

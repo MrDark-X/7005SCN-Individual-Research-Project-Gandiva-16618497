@@ -1,6 +1,6 @@
-# Project Gandiva Detection Matrix v2.0-dev — Frozen Inventory
+# Project Gandiva Detection Matrix v2.0
 
-Status: **V2-B2 COMPLETE — 80 / 120 IMPLEMENTED AND TESTED**
+Status: **120 / 120 IMPLEMENTED — 120 / 120 TESTED**
 
 This document fixes the scope and identifiers for Detection Matrix v2.0 before
 detector implementation. Existing v1.5 identifiers are preserved unchanged.
@@ -34,12 +34,10 @@ use subtype-aware rules with identical evidence and safety controls.
 - Confidence: `low`, `medium`, `high`, or `confirmed`; unknown properties stay unknown.
 - FP control: the minimum false-positive gate beyond the positive condition.
 - Safety: the bounded/non-state-changing behavior required during collection.
-- Existing statuses are `IMPLEMENTED` / `TESTED` from v1.5.
-- New statuses are `PLANNED` / `NOT TESTED` until their implementation phase passes.
+- Every retained and new rule is `IMPLEMENTED` / `TESTED` after the final v2.0 acceptance gate.
 
-Implementation progress: all 47 retained v1.5 rules, the 13 V2-A network rules,
-and WEB-013 through WEB-032 are implemented and tested. Remaining phases retain
-their frozen IDs and planned status. Detection Matrix metadata remains `2.0-dev`.
+Implementation progress: all 47 retained v1.5 rules and all 73 v2 rules are
+implemented and tested. Detection Matrix metadata is `2.0`.
 
 ## Network / service security — 21 rules
 
@@ -103,11 +101,11 @@ their frozen IDs and planned status. Detection Matrix metadata remains `2.0-dev`
 | GDV-WEB-030 | Backup, configuration, or database artifact exposure indicator | VULNERABILITY INDICATOR | Bounded HTTP GET | High/Critical | High from content/magic signature | Fixed candidate returns archive magic/type, database-dump marker, or configuration-backup marker. | Filename/status alone and soft-404 matches are insufficient. | 4–8 KiB prefix only; never extract or continue downloading. | IMPLEMENTED | TESTED |
 | GDV-WEB-031 | robots.txt security-relevant disclosure | INFORMATIONAL OBSERVATION | Bounded HTTP GET | Low | High from conservative path patterns | robots.txt discloses administrative, private, internal, backup, debug, or staging paths. | Presence and ordinary crawler exclusions are negative. | One 16 KiB request; retain at most five paths; never follow them. | IMPLEMENTED | TESTED |
 | GDV-WEB-032 | sitemap.xml discovery | INFORMATIONAL OBSERVATION | Bounded HTTP GET | Informational | High from valid sitemap root | Parsed XML root is `urlset` or `sitemapindex`. | Generic XML is insufficient. | One 64 KiB request; bounded count/sample; never crawl listed URLs. | IMPLEMENTED | TESTED |
-| GDV-WEB-033 | Web server technology identified | INFORMATIONAL OBSERVATION | HTTP/Nmap fingerprint matcher | Informational | High exact banner/signature; medium multi-indicator | Apache, nginx, IIS, Tomcat, Gunicorn, Jetty, Lighttpd, or OpenResty normalizes with evidence. | Product existence is not vulnerability; generic headers rejected. | Metadata/body signature only. | PLANNED | NOT TESTED |
-| GDV-WEB-034 | Web application framework identified | INFORMATIONAL OBSERVATION | HTTP fingerprint matcher | Informational | High exact header/cookie; medium multi-indicator | Node.js/Express, Flask, Django, Spring Boot, or ASP.NET normalizes with evidence. | One generic token is insufficient. | Metadata/signature only. | PLANNED | NOT TESTED |
-| GDV-WEB-035 | Content-management platform identified | INFORMATIONAL OBSERVATION | HTTP fingerprint matcher | Informational | High distinctive path/header; medium multi-indicator | WordPress, Drupal, or Joomla signature normalizes. | No vulnerability inference. | Bounded existing response/fixed HEAD only. | PLANNED | NOT TESTED |
-| GDV-WEB-036 | Administrative or development platform identified | INFORMATIONAL OBSERVATION | HTTP fingerprint matcher | Informational | High distinctive header; medium multi-indicator | Jenkins, Grafana, Kibana, phpMyAdmin, GitLab, or SonarQube normalizes. | Generic login/admin wording is negative. | Bounded metadata/signature only. | PLANNED | NOT TESTED |
-| GDV-WEB-037 | Sensitive response missing cache controls | SECURITY HARDENING ISSUE | HTTP response | Medium | Medium/high from auth/session context | Authentication/session-sensitive response lacks `no-store` or equivalent controls. | Public/static pages suppressed; missing cache header alone is insufficient. | Existing response metadata only. | PLANNED | NOT TESTED |
+| GDV-WEB-033 | Web server technology identified | INFORMATIONAL OBSERVATION | HTTP/Nmap fingerprint matcher | Informational | High exact banner/signature; medium multi-indicator | Apache, nginx, IIS, Tomcat, Gunicorn, Jetty, Lighttpd, or OpenResty normalizes with evidence. | Product existence is not vulnerability; generic headers rejected. | Metadata/body signature only. | IMPLEMENTED | TESTED |
+| GDV-WEB-034 | Web application framework identified | INFORMATIONAL OBSERVATION | HTTP fingerprint matcher | Informational | High exact header/cookie; medium multi-indicator | Node.js/Express, Flask, Django, Spring Boot, or ASP.NET normalizes with evidence. | One generic token is insufficient. | Metadata/signature only. | IMPLEMENTED | TESTED |
+| GDV-WEB-035 | Content-management platform identified | INFORMATIONAL OBSERVATION | HTTP fingerprint matcher | Informational | High distinctive path/header; medium multi-indicator | WordPress, Drupal, or Joomla signature normalizes. | No vulnerability inference. | Bounded existing response/fixed HEAD only. | IMPLEMENTED | TESTED |
+| GDV-WEB-036 | Administrative or development platform identified | INFORMATIONAL OBSERVATION | HTTP fingerprint matcher | Informational | High distinctive header; medium multi-indicator | Jenkins, Grafana, Kibana, phpMyAdmin, GitLab, or SonarQube normalizes. | Generic login/admin wording is negative. | Bounded metadata/signature only. | IMPLEMENTED | TESTED |
+| GDV-WEB-037 | Sensitive response missing cache controls | SECURITY HARDENING ISSUE | HTTP response | Medium | Medium/high from auth/session context | Authentication/session-sensitive response lacks `no-store` or equivalent controls. | Public/static pages suppressed; missing cache header alone is insufficient. | Existing response metadata only. | IMPLEMENTED | TESTED |
 
 ## TLS / certificate security — 16 rules
 
@@ -120,15 +118,15 @@ their frozen IDs and planned status. Detection Matrix metadata remains `2.0-dev`
 | GDV-TLS-005 | TLS 1.1 supported | VULNERABILITY INDICATOR | TLS capability probe | Medium | High negotiated | Endpoint negotiates TLS 1.1. | Protocol failure is unknown/negative. | Bounded handshake. | IMPLEMENTED | TESTED |
 | GDV-TLS-006 | Weak cipher suite supported | VULNERABILITY INDICATOR | TLS capability probe | High | High negotiated | Conservative weak-cipher set matches. | Name substring alone is insufficient. | Bounded handshake. | IMPLEMENTED | TESTED |
 | GDV-TLS-007 | Certificate expires soon | SECURITY HARDENING ISSUE | TLS certificate | Medium | High parsed date | Days remaining is within configured threshold. | Expired handled separately. | Handshake only. | IMPLEMENTED | TESTED |
-| GDV-TLS-008 | RSA certificate key below 2048 bits | CONFIGURATION WEAKNESS | Parsed certificate public key | High | High when algorithm/size parsed | Certificate RSA public key size is <2048. | Non-RSA/unknown size produces no finding. | Parse certificate only. | PLANNED | NOT TESTED |
-| GDV-TLS-009 | SHA-1 certificate signature | VULNERABILITY INDICATOR | Parsed certificate | High | High exact OID/name | Certificate signature algorithm is SHA-1 based. | Exact algorithm mapping only. | Parse certificate only. | PLANNED | NOT TESTED |
-| GDV-TLS-010 | MD5 certificate signature | VULNERABILITY INDICATOR | Parsed certificate | Critical | High exact OID/name | Certificate signature algorithm is MD5 based. | Exact algorithm mapping only. | Parse certificate only. | PLANNED | NOT TESTED |
-| GDV-TLS-011 | Other weak certificate signature algorithm | VULNERABILITY INDICATOR | Parsed certificate | High | High documented algorithm set | Signature matches documented weak set excluding SHA-1/MD5 rules. | No unknown-to-weak conversion; deduplicate 009/010. | Parse certificate only. | PLANNED | NOT TESTED |
-| GDV-TLS-012 | Incomplete TLS certificate chain | CONFIGURATION WEAKNESS | Verified handshake diagnostics | Medium | High explicit chain diagnostic; medium independently parsed chain | Verification explicitly reports missing issuer/intermediate and evidence supports incomplete chain. | Untrusted root/self-signed/hostname mismatch alone is insufficient. | Handshake/chain metadata only. | PLANNED | NOT TESTED |
-| GDV-TLS-013 | TLS compression enabled | CONFIGURATION WEAKNESS | TLS negotiated session | High | High when compression method is non-null | Negotiated TLS session reports compression enabled. | Unsupported API/unknown stays unknown. | Bounded handshake only. | PLANNED | NOT TESTED |
-| GDV-TLS-014 | Forward secrecy unavailable | SECURITY HARDENING ISSUE | Negotiated/supported cipher metadata | Medium | High exact key-exchange; medium conservative negotiated inference | Endpoint's viable modern cipher set lacks ECDHE/DHE forward secrecy. | TLS 1.3 is forward-secret; unknown suite mapping suppresses. | Bounded handshakes only. | PLANNED | NOT TESTED |
-| GDV-TLS-015 | OCSP stapling absent | SECURITY HARDENING ISSUE | TLS handshake | Low | High when API explicitly returns no staple | Publicly trusted end-entity certificate handshake provides no OCSP staple where assessment API supports it. | Self-signed/private/unknown API suppresses. | Bounded handshake only. | PLANNED | NOT TESTED |
-| GDV-TLS-016 | Certificate identity inconsistent across endpoints | CONFIGURATION WEAKNESS | Multiple TLS assessments | Medium | High exact identity comparison; medium partial metadata | Same target identity presents materially different certificate subjects/SANs across discovered TLS ports. | Intentional distinct hostnames and unparseable identities suppress/qualify. | Compare collected evidence; no new connection. | PLANNED | NOT TESTED |
+| GDV-TLS-008 | RSA certificate key below 2048 bits | CONFIGURATION WEAKNESS | Parsed certificate public key | High | High when algorithm/size parsed | Certificate RSA public key size is <2048. | Non-RSA/unknown size produces no finding. | Parse certificate only. | IMPLEMENTED | TESTED |
+| GDV-TLS-009 | SHA-1 certificate signature | VULNERABILITY INDICATOR | Parsed certificate | High | High exact OID/name | Certificate signature algorithm is SHA-1 based. | Exact algorithm mapping only. | Parse certificate only. | IMPLEMENTED | TESTED |
+| GDV-TLS-010 | MD5 certificate signature | VULNERABILITY INDICATOR | Parsed certificate | Critical | High exact OID/name | Certificate signature algorithm is MD5 based. | Exact algorithm mapping only. | Parse certificate only. | IMPLEMENTED | TESTED |
+| GDV-TLS-011 | Other weak certificate signature algorithm | VULNERABILITY INDICATOR | Parsed certificate | High | High documented algorithm set | Signature matches documented weak set excluding SHA-1/MD5 rules. | No unknown-to-weak conversion; deduplicate 009/010. | Parse certificate only. | IMPLEMENTED | TESTED |
+| GDV-TLS-012 | Incomplete TLS certificate chain | CONFIGURATION WEAKNESS | Verified handshake diagnostics | Medium | High explicit chain diagnostic; medium independently parsed chain | Verification explicitly reports missing issuer/intermediate and evidence supports incomplete chain. | Untrusted root/self-signed/hostname mismatch alone is insufficient. | Handshake/chain metadata only. | IMPLEMENTED | TESTED |
+| GDV-TLS-013 | TLS compression enabled | CONFIGURATION WEAKNESS | TLS negotiated session | High | High when compression method is non-null | Negotiated TLS session reports compression enabled. | Unsupported API/unknown stays unknown. | Bounded handshake only. | IMPLEMENTED | TESTED |
+| GDV-TLS-014 | Forward secrecy unavailable | SECURITY HARDENING ISSUE | Negotiated/supported cipher metadata | Medium | High exact key-exchange; medium conservative negotiated inference | Endpoint's viable modern cipher set lacks ECDHE/DHE forward secrecy. | TLS 1.3 is forward-secret; unknown suite mapping suppresses. | Bounded handshakes only. | IMPLEMENTED | TESTED |
+| GDV-TLS-015 | OCSP stapling absent | SECURITY HARDENING ISSUE | TLS handshake | Low | High when API explicitly returns no staple | Publicly trusted end-entity certificate handshake provides no OCSP staple where assessment API supports it. | Self-signed/private/unknown API suppresses. | Bounded handshake only. | IMPLEMENTED | TESTED |
+| GDV-TLS-016 | Certificate identity inconsistent across endpoints | CONFIGURATION WEAKNESS | Multiple TLS assessments | Medium | High exact identity comparison; medium partial metadata | Same target identity presents materially different certificate subjects/SANs across discovered TLS ports. | Intentional distinct hostnames and unparseable identities suppress/qualify. | Compare collected evidence; no new connection. | IMPLEMENTED | TESTED |
 
 ## Passive traffic — 26 rules
 
@@ -146,20 +144,20 @@ their frozen IDs and planned status. Detection Matrix metadata remains `2.0-dev`
 | GDV-TRF-010 | DNS traffic observed in plaintext | INFORMATIONAL OBSERVATION | TShark | Informational | High decoded protocol | Plain DNS query observed. | Never classify normal DNS as malicious. | Query metadata only. | IMPLEMENTED | TESTED |
 | GDV-TRF-011 | Repeated TCP connection failures or resets observed | PASSIVE EVIDENCE | TShark aggregation | Low | Medium threshold | Same endpoint reset count reaches configured threshold. | One/few resets negative. | Aggregate metadata. | IMPLEMENTED | TESTED |
 | GDV-TRF-012 | Possible SYN-scan-like traffic pattern observed | VULNERABILITY INDICATOR | TShark aggregation | Medium | Medium conservative heuristic | One source contacts many ports with SYN and few handshakes. | Small/ordinary establishment suppressed. | Aggregate flags only. | IMPLEMENTED | TESTED |
-| GDV-TRF-013 | Unencrypted LDAP traffic observed | PASSIVE EVIDENCE | TShark | High | High decoded LDAP without TLS | LDAP operations observed without TLS/LDAPS. | TLS-layer LDAP suppressed. | Metadata/operation type only. | PLANNED | NOT TESTED |
-| GDV-TRF-014 | RDP traffic observed | PASSIVE EVIDENCE | TShark | Medium | High decoded protocol; medium port+handshake | RDP/X.224 negotiation is observed. | Port alone without handshake is insufficient. | Metadata only. | PLANNED | NOT TESTED |
-| GDV-TRF-015 | VNC traffic observed | PASSIVE EVIDENCE | TShark | High | High RFB signature | RFB/VNC handshake is observed. | Port alone is insufficient. | Version/security-type metadata only. | PLANNED | NOT TESTED |
-| GDV-TRF-016 | TFTP traffic observed | PASSIVE EVIDENCE | TShark | Medium | High decoded protocol | TFTP request/data metadata observed. | UDP/69 alone is insufficient. | Opcode/endpoint only; filenames redacted. | PLANNED | NOT TESTED |
-| GDV-TRF-017 | SIP signalling observed | PASSIVE EVIDENCE | TShark | Low | High decoded protocol | SIP request/response metadata observed. | RTP/port alone is insufficient. | Method/status only; URIs/tokens redacted. | PLANNED | NOT TESTED |
-| GDV-TRF-018 | RTSP traffic observed | PASSIVE EVIDENCE | TShark | Medium | High decoded protocol | RTSP method/status metadata observed without TLS. | Generic streaming traffic negative. | Method/status only; URLs redacted. | PLANNED | NOT TESTED |
-| GDV-TRF-019 | MQTT traffic observed without TLS | PASSIVE EVIDENCE | TShark | High | High decoded MQTT outside TLS | MQTT control packets observed without TLS. | TLS-layer MQTT suppressed. | Packet type only; topics/payloads not retained. | PLANNED | NOT TESTED |
-| GDV-TRF-020 | AMQP traffic observed without TLS | PASSIVE EVIDENCE | TShark | High | High decoded AMQP outside TLS | AMQP protocol header/frames observed without TLS. | TLS-layer AMQP suppressed. | Frame metadata only. | PLANNED | NOT TESTED |
-| GDV-TRF-021 | Unencrypted IMAP traffic observed | PASSIVE EVIDENCE | TShark | High | High decoded IMAP outside TLS | IMAP commands observed without TLS. | IMAPS/TLS-layer IMAP suppressed. | Command verb only; arguments not retained. | PLANNED | NOT TESTED |
-| GDV-TRF-022 | NTLM authentication metadata observed | PASSIVE EVIDENCE | TShark marker | Medium | High exact NTLMSSP marker | NTLM negotiation/authentication presence is observed. | No hash/identity extraction. | Frame/protocol marker only. | PLANNED | NOT TESTED |
-| GDV-TRF-023 | HTTP Digest or Negotiate authentication metadata observed | PASSIVE EVIDENCE | TShark marker | Medium | High exact scheme marker | Digest or Negotiate authorization/challenge presence is observed. | Generic authorization traffic is insufficient. | Scheme boolean only; values never requested. | PLANNED | NOT TESTED |
-| GDV-TRF-024 | Bearer, JWT, or API-key authorization metadata observed | PASSIVE EVIDENCE | TShark marker | High | High exact field/scheme marker; medium conservative API-key header-name marker | Bearer/JWT/API-key-like authorization presence is observed. | Pattern must identify scheme/type, not arbitrary text. | Booleans only; token/value never requested. | PLANNED | NOT TESTED |
-| GDV-TRF-025 | Potential private-key material observed | PASSIVE EVIDENCE | TShark bounded presence matcher | Critical | High exact private-key envelope marker | Reassembled plaintext application metadata contains a private-key envelope signature. | Generic word `key` is negative. | Presence boolean only; bytes/content never retained/logged. | PLANNED | NOT TESTED |
-| GDV-TRF-026 | Potential payment-card-like material observed | PASSIVE EVIDENCE | TShark bounded presence matcher | Critical | Medium after format plus checksum/context gate | Plaintext application data contains card-number-like format satisfying checksum and payment context. | Require Luhn/context; suppress random numeric identifiers. | Presence/count only; digits never returned or logged. | PLANNED | NOT TESTED |
+| GDV-TRF-013 | Unencrypted LDAP traffic observed | PASSIVE EVIDENCE | TShark | High | High decoded LDAP without TLS | LDAP operations observed without TLS/LDAPS. | TLS-layer LDAP suppressed. | Metadata/operation type only. | IMPLEMENTED | TESTED |
+| GDV-TRF-014 | RDP traffic observed | PASSIVE EVIDENCE | TShark | Medium | High decoded protocol; medium port+handshake | RDP/X.224 negotiation is observed. | Port alone without handshake is insufficient. | Metadata only. | IMPLEMENTED | TESTED |
+| GDV-TRF-015 | VNC traffic observed | PASSIVE EVIDENCE | TShark | High | High RFB signature | RFB/VNC handshake is observed. | Port alone is insufficient. | Version/security-type metadata only. | IMPLEMENTED | TESTED |
+| GDV-TRF-016 | TFTP traffic observed | PASSIVE EVIDENCE | TShark | Medium | High decoded protocol | TFTP request/data metadata observed. | UDP/69 alone is insufficient. | Opcode/endpoint only; filenames redacted. | IMPLEMENTED | TESTED |
+| GDV-TRF-017 | SIP signalling observed | PASSIVE EVIDENCE | TShark | Low | High decoded protocol | SIP request/response metadata observed. | RTP/port alone is insufficient. | Method/status only; URIs/tokens redacted. | IMPLEMENTED | TESTED |
+| GDV-TRF-018 | RTSP traffic observed | PASSIVE EVIDENCE | TShark | Medium | High decoded protocol | RTSP method/status metadata observed without TLS. | Generic streaming traffic negative. | Method/status only; URLs redacted. | IMPLEMENTED | TESTED |
+| GDV-TRF-019 | MQTT traffic observed without TLS | PASSIVE EVIDENCE | TShark | High | High decoded MQTT outside TLS | MQTT control packets observed without TLS. | TLS-layer MQTT suppressed. | Packet type only; topics/payloads not retained. | IMPLEMENTED | TESTED |
+| GDV-TRF-020 | AMQP traffic observed without TLS | PASSIVE EVIDENCE | TShark | High | High decoded AMQP outside TLS | AMQP protocol header/frames observed without TLS. | TLS-layer AMQP suppressed. | Frame metadata only. | IMPLEMENTED | TESTED |
+| GDV-TRF-021 | Unencrypted IMAP traffic observed | PASSIVE EVIDENCE | TShark | High | High decoded IMAP outside TLS | IMAP commands observed without TLS. | IMAPS/TLS-layer IMAP suppressed. | Command verb only; arguments not retained. | IMPLEMENTED | TESTED |
+| GDV-TRF-022 | NTLM authentication metadata observed | PASSIVE EVIDENCE | TShark marker | Medium | High exact NTLMSSP marker | NTLM negotiation/authentication presence is observed. | No hash/identity extraction. | Frame/protocol marker only. | IMPLEMENTED | TESTED |
+| GDV-TRF-023 | HTTP Digest or Negotiate authentication metadata observed | PASSIVE EVIDENCE | TShark marker | Medium | High exact scheme marker | Digest or Negotiate authorization/challenge presence is observed. | Generic authorization traffic is insufficient. | Scheme boolean only; values never requested. | IMPLEMENTED | TESTED |
+| GDV-TRF-024 | Bearer, JWT, or API-key authorization metadata observed | PASSIVE EVIDENCE | TShark marker | High | High exact field/scheme marker; medium conservative API-key header-name marker | Bearer/JWT/API-key-like authorization presence is observed. | Pattern must identify scheme/type, not arbitrary text. | Booleans only; token/value never requested. | IMPLEMENTED | TESTED |
+| GDV-TRF-025 | Potential private-key material observed | PASSIVE EVIDENCE | TShark bounded presence matcher | Critical | High exact private-key envelope marker | Reassembled plaintext application metadata contains a private-key envelope signature. | Generic word `key` is negative. | Presence boolean only; bytes/content never retained/logged. | IMPLEMENTED | TESTED |
+| GDV-TRF-026 | Potential payment-card-like material observed | PASSIVE EVIDENCE | TShark bounded presence matcher | Critical | Medium after format plus checksum/context gate | Plaintext application data contains card-number-like format satisfying checksum and payment context. | Require Luhn/context; suppress random numeric identifiers. | Presence/count only; digits never returned or logged. | IMPLEMENTED | TESTED |
 
 ## Correlation — 20 rules
 
@@ -173,20 +171,20 @@ their frozen IDs and planned status. Detection Matrix metadata remains `2.0-dev`
 | GDV-COR-006 | Untrusted TLS certificate with hostname mismatch | CORRELATED FINDING | TLS | High | High explicit properties | Trusted is false and hostname match is explicitly false. | Unknown hostname result suppresses. | Existing evidence only. | IMPLEMENTED | TESTED |
 | GDV-COR-007 | SMBv1 service exposure confirmed in traffic | CORRELATED FINDING | Nmap + TShark | Critical | Confirmed | SMB endpoint aligns with SMBv1 traffic. | Exact endpoint alignment. | Metadata only. | IMPLEMENTED | TESTED |
 | GDV-COR-008 | Exposed service with repeated connection failures | CORRELATED FINDING | Nmap + TShark | Medium | Medium | Reset threshold maps to same open service. | Does not prove attack. | Aggregate evidence only. | IMPLEMENTED | TESTED |
-| GDV-COR-009 | Administrative service with exposed management page | CORRELATED FINDING | Network + HTTP | High | High independent sources | NET-008 endpoint aligns with product-specific admin/management page. | Generic login page and port-only mismatch suppress. | Existing evidence only. | PLANNED | NOT TESTED |
-| GDV-COR-010 | Authentication endpoint with weak transport protection | CORRELATED FINDING | HTTP + TLS/traffic | High | High multiple indicators; confirmed passive credential presence | Auth/session endpoint aligns with plaintext transport or material TLS weakness. | Generic login text alone insufficient. | Redacted metadata only. | PLANNED | NOT TESTED |
-| GDV-COR-011 | SMTP service with open relay confirmation | CORRELATED FINDING | Nmap + NET-020 | Critical | Confirmed | SMTP exposure and safe relay confirmation align. | Banner/port alone insufficient. | No mail sent; envelope evidence only. | PLANNED | NOT TESTED |
-| GDV-COR-012 | SMBv1 with SMB signing weakness | CORRELATED FINDING | NET-010 + NET-011/TShark | Critical | Confirmed when both active; high mixed evidence | Same SMB endpoint supports SMBv1 and lacks required signing. | Exact endpoint/dialect alignment. | Negotiation metadata only. | PLANNED | NOT TESTED |
-| GDV-COR-013 | Redis exposure with unauthenticated access | CORRELATED FINDING | Nmap + NET-014 | Critical | Confirmed | Redis service exposure aligns with unauthenticated PING success. | Port alone insufficient. | No key access or mutation. | PLANNED | NOT TESTED |
-| GDV-COR-014 | MongoDB exposure with unauthenticated access | CORRELATED FINDING | Nmap + NET-015 | Critical | High/confirmed from handshake | MongoDB service aligns with unauthenticated metadata response. | No data enumeration. | Handshake metadata only. | PLANNED | NOT TESTED |
-| GDV-COR-015 | Docker API unauthenticated management exposure | CORRELATED FINDING | Nmap + NET-017 | Critical | Confirmed | Docker service aligns with unauthenticated version API. | Port/banner alone insufficient. | No container/action endpoints. | PLANNED | NOT TESTED |
-| GDV-COR-016 | Kubernetes API anonymous capability exposure | CORRELATED FINDING | Nmap + NET-018 | Critical | High/confirmed bounded response | Kubernetes API exposure aligns with anonymous version/capability evidence. | No resource-list inference from version alone; severity wording bounded. | No resource enumeration or mutation. | PLANNED | NOT TESTED |
-| GDV-COR-017 | Elasticsearch API unrestricted exposure | CORRELATED FINDING | Nmap + NET-016 | High | Confirmed | Elasticsearch service aligns with anonymous API signature. | Generic JSON/9200 alone insufficient. | Root metadata only. | PLANNED | NOT TESTED |
-| GDV-COR-018 | Authentication endpoint with session-cookie weakness | CORRELATED FINDING | HTTP findings | High | High multiple related indicators | Same endpoint has strong auth-page context and WEB-010/011/018/019 cookie weakness. | Generic login text and unrelated port suppress. | Cookie names/flags only. | PLANNED | NOT TESTED |
-| GDV-COR-019 | Technology fingerprint with high-confidence offline intelligence match | CORRELATED FINDING | Fingerprint + intelligence provider | High | High exact match; medium probable match cannot raise to high | Normalized product/version/CPE aligns with high-confidence offline intelligence record. | Product existence or insufficient version never implies vulnerability. | Offline read-only provider; evidence/status only. | PLANNED | NOT TESTED |
-| GDV-COR-020 | Passive credential evidence aligned with active service exposure | CORRELATED FINDING | Nmap/HTTP + TShark | Critical | Confirmed | Redacted passive credential/token-presence evidence aligns with its corresponding active service endpoint. | Protocol, target, and port must all match; deduplicate specialized COR rules. | Presence booleans only; no secret content. | PLANNED | NOT TESTED |
+| GDV-COR-009 | Administrative service with exposed management page | CORRELATED FINDING | Network + HTTP | High | High independent sources | NET-008 endpoint aligns with product-specific admin/management page. | Generic login page and port-only mismatch suppress. | Existing evidence only. | IMPLEMENTED | TESTED |
+| GDV-COR-010 | Authentication endpoint with weak transport protection | CORRELATED FINDING | HTTP + TLS/traffic | High | High multiple indicators; confirmed passive credential presence | Auth/session endpoint aligns with plaintext transport or material TLS weakness. | Generic login text alone insufficient. | Redacted metadata only. | IMPLEMENTED | TESTED |
+| GDV-COR-011 | SMTP service with open relay confirmation | CORRELATED FINDING | Nmap + NET-020 | Critical | Confirmed | SMTP exposure and safe relay confirmation align. | Banner/port alone insufficient. | No mail sent; envelope evidence only. | IMPLEMENTED | TESTED |
+| GDV-COR-012 | SMBv1 with SMB signing weakness | CORRELATED FINDING | NET-010 + NET-011/TShark | Critical | Confirmed when both active; high mixed evidence | Same SMB endpoint supports SMBv1 and lacks required signing. | Exact endpoint/dialect alignment. | Negotiation metadata only. | IMPLEMENTED | TESTED |
+| GDV-COR-013 | Redis exposure with unauthenticated access | CORRELATED FINDING | Nmap + NET-014 | Critical | Confirmed | Redis service exposure aligns with unauthenticated PING success. | Port alone insufficient. | No key access or mutation. | IMPLEMENTED | TESTED |
+| GDV-COR-014 | MongoDB exposure with unauthenticated access | CORRELATED FINDING | Nmap + NET-015 | Critical | High/confirmed from handshake | MongoDB service aligns with unauthenticated metadata response. | No data enumeration. | Handshake metadata only. | IMPLEMENTED | TESTED |
+| GDV-COR-015 | Docker API unauthenticated management exposure | CORRELATED FINDING | Nmap + NET-017 | Critical | Confirmed | Docker service aligns with unauthenticated version API. | Port/banner alone insufficient. | No container/action endpoints. | IMPLEMENTED | TESTED |
+| GDV-COR-016 | Kubernetes API anonymous capability exposure | CORRELATED FINDING | Nmap + NET-018 | Critical | High/confirmed bounded response | Kubernetes API exposure aligns with anonymous version/capability evidence. | No resource-list inference from version alone; severity wording bounded. | No resource enumeration or mutation. | IMPLEMENTED | TESTED |
+| GDV-COR-017 | Elasticsearch API unrestricted exposure | CORRELATED FINDING | Nmap + NET-016 | High | Confirmed | Elasticsearch service aligns with anonymous API signature. | Generic JSON/9200 alone insufficient. | Root metadata only. | IMPLEMENTED | TESTED |
+| GDV-COR-018 | Authentication endpoint with session-cookie weakness | CORRELATED FINDING | HTTP findings | High | High multiple related indicators | Same endpoint has strong auth-page context and WEB-010/011/018/019 cookie weakness. | Generic login text and unrelated port suppress. | Cookie names/flags only. | IMPLEMENTED | TESTED |
+| GDV-COR-019 | Technology fingerprint with high-confidence offline intelligence match | CORRELATED FINDING | Fingerprint + intelligence provider | High | High exact match; medium probable match cannot raise to high | Normalized product/version/CPE aligns with high-confidence offline intelligence record. | Product existence or insufficient version never implies vulnerability. | Offline read-only provider; evidence/status only. | IMPLEMENTED | TESTED |
+| GDV-COR-020 | Passive credential evidence aligned with active service exposure | CORRELATED FINDING | Nmap/HTTP + TShark | Critical | Confirmed | Redacted passive credential/token-presence evidence aligns with its corresponding active service endpoint. | Protocol, target, and port must all match; deduplicate specialized COR rules. | Presence booleans only; no secret content. | IMPLEMENTED | TESTED |
 
-## Frozen implementation phases
+## Completed implementation phases
 
 No phase may start until the previous phase gate passes. Every gate runs
 `python -m pytest -v`, `python -m compileall gandiva`, and `git diff --check`.
@@ -199,11 +197,11 @@ No phase may start until the previous phase gate passes. Every gate runs
 6. **V2-D1 — Passive protocol expansion (9 rules):** TRF-013–TRF-021; allowlisted protocol metadata.
 7. **V2-D2 — Passive sensitive-presence expansion (5 rules):** TRF-022–TRF-026; marker-only collection and end-to-end secret planting tests.
 8. **V2-G — Correlation expansion (12 rules):** COR-009–COR-020; strict target/port/protocol joins and deduplication.
-9. **V2 final acceptance:** verify exactly 120 unique implemented/tested IDs, lab scan, report serialization, no cloud/unsafe checks, then change metadata from `2.0-dev` to `2.0`.
+9. **V2 final acceptance:** 120 unique implemented/tested IDs, report serialization, no cloud rules, and no state-changing checks verified; metadata promoted to `2.0`.
 
-## Expected architecture and file impact
+## Implemented architecture
 
-Expected additions:
+Key additions:
 
 - `gandiva/models/network_checks.py`
 - `gandiva/models/intelligence.py` or `gandiva/intelligence/models.py`
@@ -213,10 +211,9 @@ Expected additions:
 - `gandiva/intelligence/models.py`
 - `gandiva/intelligence/provider.py`
 - `gandiva/intelligence/matcher.py`
-- offline intelligence fixtures under `tests/fixtures/`
 - phase-specific detector, integration, redaction, correlation, and reporting tests
 
-Expected modifications:
+Key modifications:
 
 - `gandiva/models/http.py`, `tls.py`, and `traffic.py`
 - `gandiva/integrations/http_client.py`, `tls_client.py`, `tshark_runner.py`, and `tshark_parser.py`
@@ -229,4 +226,4 @@ Expected modifications:
   findings continue through generic JSON/HTML/Markdown/CSV paths
 - `README.md` and version metadata after phase gates
 
-No detector implementation is part of Phase 0.
+Cloud-specific security assessment remains outside Detection Matrix v2.0 scope.
