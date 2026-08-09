@@ -51,6 +51,7 @@ class ProbePlannerConfig:
     connection_timeout: float = 5.0
     read_timeout: float = 10.0
     max_probes: int = DEFAULT_MAX_PROBES
+    max_consecutive_failures: int = 3
     max_response_bytes: int = MAX_PROBE_BYTES
     user_agent: str = "Project-Gandiva/2.0"
     allow_untrusted_tls: bool = False
@@ -60,6 +61,8 @@ class ProbePlannerConfig:
             raise ValueError("HTTP probe timeouts must be greater than zero.")
         if not 1 <= self.max_probes <= 64:
             raise ValueError("HTTP endpoint probe limit must be between 1 and 64.")
+        if not 1 <= self.max_consecutive_failures <= 10:
+            raise ValueError("HTTP consecutive failure limit must be between 1 and 10.")
         if not 1024 <= self.max_response_bytes <= MAX_PROBE_BYTES:
             raise ValueError("HTTP endpoint response limit must be between 1 KiB and 64 KiB.")
 
@@ -87,10 +90,12 @@ class HttpProbePlanner:
         results: list[EndpointProbeEvidence] = []
         baseline_path = f"/.__gandiva_absent_{secrets.token_hex(8)}"
         baseline: _Response | None = None
+        consecutive_failures = 0
         try:
             baseline = self._request(endpoint, baseline_path, min(8192, self.config.max_response_bytes))
         except Exception as exc:
             LOGGER.debug("Soft-404 baseline unavailable for %s:%s (%s)", endpoint.target, endpoint.port, exc.__class__.__name__)
+            consecutive_failures = 1
         performed += 1
         seen: set[str] = {baseline_path}
         for category, path, path_limit in PROBE_PATHS:
@@ -103,6 +108,7 @@ class HttpProbePlanner:
             limit = min(path_limit, self.config.max_response_bytes)
             try:
                 response = self._request(endpoint, path, limit)
+                consecutive_failures = 0
                 if _is_soft_404(baseline, response, baseline_path, path):
                     continue
                 classified = _classify(category, path, response)
@@ -120,6 +126,11 @@ class HttpProbePlanner:
                 ))
             except Exception as exc:
                 LOGGER.debug("Endpoint probe failed for %s:%s%s (%s)", endpoint.target, endpoint.port, path, exc.__class__.__name__)
+                consecutive_failures += 1
+                if consecutive_failures >= self.config.max_consecutive_failures:
+                    LOGGER.info("Stopped endpoint probes after %d consecutive failures for %s:%s",
+                                consecutive_failures, endpoint.target, endpoint.port)
+                    break
         LOGGER.info("Performed %d bounded endpoint probes for %s:%s", performed, endpoint.target, endpoint.port)
         return results
 

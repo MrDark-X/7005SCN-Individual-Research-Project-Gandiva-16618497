@@ -18,9 +18,11 @@ def ordered_findings(result: Mapping[str, Any]) -> list[Mapping[str, Any]]:
 def recommendations(result: Mapping[str, Any]) -> list[str]:
     values: list[str] = []
     seen: set[str] = set()
-    for key in ("findings", "correlations"):
+    for key in ("findings", "vulnerabilities", "correlations"):
         for item in records(result, key):
             value = text(item.get("recommendation"))
+            if key == "vulnerabilities" and not value:
+                value = text(item.get("remediation"))
             marker = value.casefold()
             if value and marker not in seen:
                 seen.add(marker)

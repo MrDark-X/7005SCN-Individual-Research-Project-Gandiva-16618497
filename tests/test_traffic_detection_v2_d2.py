@@ -29,7 +29,7 @@ class SensitivePresenceTests(unittest.TestCase):
                        "planted-private-key", "4111111111111111"):
             self.assertNotIn(secret, encoded)
         card = next(item for item in findings if item["finding_id"] == "GDV-TRF-026")
-        self.assertEqual(card["severity"], "critical")
+        self.assertEqual(card["severity"], "high")
 
     def test_token_transport_severity(self):
         plain = [f for f in detect_traffic_findings([packet(bearer_token_present=True)]) if f["finding_id"] == "GDV-TRF-024"][0]

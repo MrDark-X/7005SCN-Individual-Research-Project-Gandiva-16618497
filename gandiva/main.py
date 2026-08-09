@@ -19,7 +19,7 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the Gandiva command-line argument parser."""
     parser = argparse.ArgumentParser(
         description=(
-            "Project Gandiva Detection Matrix v2.0: integrated active, passive, "
+            "Project Gandiva Detection Matrix v2.1: integrated active, passive, "
             "correlation, and reporting assessment."
         )
     )
@@ -126,6 +126,16 @@ def build_parser() -> argparse.ArgumentParser:
         default=20,
         help="minimum distinct SYN destination ports for GDV-TRF-012 (default: 20)",
     )
+    parser.add_argument("--vulnerability-intelligence", action=argparse.BooleanOptionalAction,
+                        default=True, help="enable dynamic vulnerability intelligence (default: enabled)")
+    parser.add_argument("--nvd", action=argparse.BooleanOptionalAction, default=True,
+                        help="enable bounded NVD enrichment (default: enabled)")
+    parser.add_argument("--searchsploit", action=argparse.BooleanOptionalAction, default=True,
+                        help="enable SearchSploit enrichment when installed (default: enabled)")
+    parser.add_argument("--cisa-kev", action=argparse.BooleanOptionalAction, default=True,
+                        help="enable CISA KEV enrichment (default: enabled)")
+    parser.add_argument("--epss", action=argparse.BooleanOptionalAction, default=False,
+                        help="enable EPSS provider when available (default: disabled)")
     return parser
 
 
@@ -178,6 +188,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             traffic_reset_threshold=args.traffic_reset_threshold,
             traffic_syn_port_threshold=args.traffic_syn_port_threshold,
             network_check_timeout=args.network_check_timeout,
+            enable_vulnerability_intelligence=args.vulnerability_intelligence,
+            enable_nvd=args.nvd, enable_searchsploit=args.searchsploit,
+            enable_kev=args.cisa_kev, enable_epss=args.epss,
         )
     except (InvalidTargetError, NmapError, NmapParseError, PermissionError, OSError) as exc:
         logging.error("%s", exc)

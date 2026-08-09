@@ -13,7 +13,12 @@ from tests.report_fixture import sample_result
 
 def ui_result():
     result = sample_result()
-    result["detection_matrix_version"] = "2.0"
+    result["detection_matrix_version"] = "2.1"
+    result["target_scope"] = "private"
+    result["internet_exposure"] = "not_confirmed"
+    result["vulnerabilities"] = []
+    result["intelligence_status"] = {"nvd": {"status": "available"}}
+    result["summary"]["total_vulnerabilities"] = 0
     result["services"] = result["hosts"][0]["services"]
     result["technology_fingerprints"] = [{"product": "nginx", "version": "1.24",
                                            "confidence": "high", "evidence_sources": ["server_header"]}]
@@ -40,14 +45,18 @@ class WebUiTests(unittest.TestCase):
             response = self.client.post("/scans/new", data={"target": "https://host.test/path",
                                         "allow_untrusted_tls": "on"})
         self.assertEqual(response.status_code, 302)
-        scanner.assert_called_once_with("https://host.test/path", allow_untrusted_tls=True)
+        scanner.assert_called_once_with(
+            "https://host.test/path", allow_untrusted_tls=True,
+            enable_vulnerability_intelligence=False, enable_nvd=False,
+            enable_searchsploit=False, enable_kev=False, enable_epss=False,
+        )
         return response.headers["Location"], self.manager.completed()[0]
 
     def test_dashboard_and_new_scan_pages_load(self):
         dashboard = self.client.get("/")
         self.assertEqual(dashboard.status_code, 200)
         self.assertIn(b"No assessments completed", dashboard.data)
-        self.assertIn(b"Detection Matrix v2.0", dashboard.data)
+        self.assertIn(b"Detection Matrix v2.1", dashboard.data)
         self.assertEqual(self.client.get("/scans/new").status_code, 200)
 
     def test_default_listener_is_all_ipv4_interfaces_on_8834(self):
@@ -94,8 +103,9 @@ class WebUiTests(unittest.TestCase):
     def test_dashboard_uses_latest_summary(self):
         self.run_scan()
         page = self.client.get("/")
-        self.assertIn(b"Latest findings", page.data)
-        self.assertIn(b"Latest correlations", page.data)
+        self.assertIn(b"Detection findings", page.data)
+        self.assertIn(b"Known vulnerabilities", page.data)
+        self.assertIn(b"Correlations", page.data)
         self.assertIn(b'data-high="1"', page.data)
 
     def test_secrets_are_not_rendered_and_html_is_escaped(self):

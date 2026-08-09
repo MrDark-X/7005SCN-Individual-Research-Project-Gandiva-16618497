@@ -25,7 +25,7 @@ class DetectionMatrixV2AcceptanceTests(unittest.TestCase):
                     | {f"GDV-TRF-{n:03d}" for n in range(1, 27)}
                     | {f"GDV-COR-{n:03d}" for n in range(1, 21)})
         self.assertEqual(set(rows), expected)
-        self.assertEqual(DETECTION_MATRIX_VERSION, "2.0")
+        self.assertIn(DETECTION_MATRIX_VERSION, {"2.1-dev", "2.1"})
 
     def test_documented_matrix_ids_all_map_to_detector_or_correlation_code(self):
         pattern = re.compile(r"GDV-(?:NET|WEB|TLS|TRF|COR)-\d{3}")
@@ -56,12 +56,18 @@ class DetectionMatrixV2AcceptanceTests(unittest.TestCase):
             "session_identifier": "session-secret",
         }
         result["traffic_source"]["sensitive_test"] = secrets
+        result["http_assessments"][0]["final_url"] = "https://host.test/path?token=url-query-secret"
+        result["vulnerabilities"] = [{"cve_id": "CVE-2026-9999",
+            "references": ["https://intel.test/advisory?api_key=reference-query-secret"]}]
         safe_json = json.dumps(redact_sensitive(result))
         with tempfile.TemporaryDirectory() as directory:
             generated = ReportBuilder(result).generate(["all"], Path(directory))
             rendered = "\n".join(Path(path).read_text(encoding="utf-8")
                                     for path in generated.paths.values())
         for planted in secrets.values():
+            self.assertNotIn(planted, safe_json)
+            self.assertNotIn(planted, rendered)
+        for planted in ("url-query-secret", "reference-query-secret"):
             self.assertNotIn(planted, safe_json)
             self.assertNotIn(planted, rendered)
 

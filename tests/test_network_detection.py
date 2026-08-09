@@ -88,23 +88,25 @@ class NetworkDetectionTests(unittest.TestCase):
         self.assertIn("nginx", str(finding["evidence"]))
         self.assertIn("1.24.0", str(finding["evidence"]))
 
-    def test_risky_smtp_service_is_medium_with_recommendation(self) -> None:
+    def test_risky_smtp_service_is_low_exposure_with_recommendation(self) -> None:
         finding = findings_by_id(
             scan_with_service(
                 port=25, name="smtp", product="Postfix", version="3.8"
             ),
             "GDV-NET-007",
         )[0]
-        self.assertEqual(finding["severity"], "medium")
+        self.assertEqual(finding["severity"], "low")
+        self.assertEqual(finding["finding_class"], "exposure")
         self.assertIn("SMTP", str(finding["title"]))
         self.assertTrue(finding["recommendation"])
 
-    def test_risky_telnet_service_is_high_with_recommendation(self) -> None:
+    def test_risky_telnet_presence_is_low_exposure_with_recommendation(self) -> None:
         finding = findings_by_id(
             scan_with_service(port=23, name="telnet", product="", version=""),
             "GDV-NET-007",
         )[0]
-        self.assertEqual(finding["severity"], "high")
+        self.assertEqual(finding["severity"], "low")
+        self.assertEqual(finding["finding_class"], "exposure")
         self.assertIn("SSH", str(finding["recommendation"]))
 
     def test_safe_https_service_is_not_flagged_as_risky(self) -> None:
@@ -130,8 +132,8 @@ class NetworkDetectionTests(unittest.TestCase):
             summarise_findings(findings),
             {
                 "informational": 4,
-                "low": 0,
-                "medium": 1,
+                "low": 1,
+                "medium": 0,
                 "high": 0,
                 "critical": 0,
             },
@@ -153,10 +155,16 @@ class NetworkDetectionTests(unittest.TestCase):
             report_path = Path(result["output_files"]["json"])
             saved = json.loads(report_path.read_text(encoding="utf-8"))
         self.assertEqual(saved["summary"]["total_findings"], 5)
-        self.assertEqual(saved["summary"]["by_severity"]["medium"], 1)
+        self.assertEqual(saved["summary"]["by_severity"]["low"], 1)
+        risky = next(item for item in saved["findings"] if item["finding_id"] == "GDV-NET-007")
+        self.assertEqual(risky["finding_class"], "exposure")
+        self.assertEqual(risky["internet_exposure"], "unknown")
         self.assertEqual(saved["hosts"], result["hosts"])
         self.assertEqual(saved["findings"], result["findings"])
 
+    @patch(
+        "gandiva.core.scanner.HttpProbePlanner.assess", return_value=[]
+    )
     @patch(
         "gandiva.core.scanner.HttpClient.assess",
         return_value=HttpResponseEvidence(
@@ -177,7 +185,7 @@ class NetworkDetectionTests(unittest.TestCase):
       <ports><port protocol="tcp" portid="80"><state state="open"/>
       <service name="http"/></port></ports></host></nmaprun>""")
     def test_http_assessment_is_saved_in_unified_report(
-        self, _mock_nmap: object, _mock_http: object
+        self, _mock_nmap: object, _mock_http: object, _mock_probes: object
     ) -> None:
         with tempfile.TemporaryDirectory() as directory:
             result = discover_target(

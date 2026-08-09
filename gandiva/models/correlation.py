@@ -42,4 +42,5 @@ class CorrelatedFinding:
         result["sources"] = list(self.sources)
         result["evidence"] = [asdict(item) for item in self.evidence]
         result["related_finding_ids"] = list(self.related_finding_ids)
-        return result
+        from gandiva.detections.policy import enrich_finding
+        return enrich_finding(result, "unknown")

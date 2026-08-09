@@ -10,9 +10,11 @@ from typing import Any, Sequence
 from gandiva import DETECTION_MATRIX_VERSION
 from gandiva.correlation.engine import correlate_assessment
 from gandiva.core.target import validate_target
+from gandiva.core.scope import assessment_scope
 from gandiva.core.network_checks import run_network_checks
 from gandiva.core.traffic import assess_traffic
 from gandiva.detections.network import detect_network_findings, summarise_findings
+from gandiva.detections.policy import enrich_finding
 from gandiva.detections.tls import detect_tls_findings, discover_tls_endpoints
 from gandiva.detections.web import detect_web_findings, discover_web_endpoints, fingerprint_web_technologies
 from gandiva.integrations.http_client import HttpClient, HttpClientConfig
@@ -23,6 +25,7 @@ from gandiva.integrations.tls_client import TlsClient, TlsClientConfig
 from gandiva.intelligence.matcher import IntelligenceMatcher
 from gandiva.intelligence.models import IntelligenceRecord
 from gandiva.intelligence.provider import FixtureIntelligenceProvider
+from gandiva.intelligence.engine import VulnerabilityIntelligenceEngine
 from gandiva.utils.redaction import redact_sensitive
 
 LOGGER = logging.getLogger(__name__)
@@ -50,6 +53,12 @@ def discover_target(
     http_probe_max_requests: int = 40,
     http_probe_max_response_bytes: int = 64 * 1024,
     intelligence_records: Sequence[IntelligenceRecord] = (),
+    enable_vulnerability_intelligence: bool = True,
+    enable_nvd: bool = True,
+    enable_searchsploit: bool = True,
+    enable_kev: bool = True,
+    enable_epss: bool = False,
+    vulnerability_engine: VulnerabilityIntelligenceEngine | None = None,
 ) -> dict[str, Any]:
     """Run Nmap, HTTP, and TLS assessment and persist the unified report."""
     validated = validate_target(target)
@@ -123,13 +132,12 @@ def discover_target(
         reset_threshold=traffic_reset_threshold,
         syn_port_threshold=traffic_syn_port_threshold,
     )
-    findings = [
+    raw_findings = [
         *network_findings,
         *web_findings,
         *tls_findings,
         *redact_sensitive(traffic.findings),
     ]
-    severity_counts = summarise_findings(findings)
     result["http_assessments"] = [
         assessment.to_dict() for assessment in http_evidence
     ]
@@ -141,6 +149,30 @@ def discover_target(
         match.to_dict() for match in (matcher.match(item) for item in fingerprints)
         if match.status != "unknown"
     ]
+    scope = assessment_scope(result)
+    result["target_scope"] = scope
+    result["internet_exposure"] = "not_confirmed" if scope in {"private", "loopback", "link_local"} else "unknown"
+    findings = [enrich_finding(item, scope) for item in raw_findings]
+    severity_counts = summarise_findings(findings)
+    if enable_vulnerability_intelligence:
+        engine = vulnerability_engine or VulnerabilityIntelligenceEngine(
+            enable_nvd=enable_nvd, enable_searchsploit=enable_searchsploit,
+            enable_kev=enable_kev, enable_epss=enable_epss,
+        )
+        try:
+            inventory, vulnerabilities, provider_status = engine.assess(result)
+        except Exception as exc:
+            LOGGER.warning("Vulnerability intelligence failed non-fatally: %s", exc.__class__.__name__)
+            inventory, vulnerabilities = [], []
+            provider_status = {"engine": {"provider": "engine", "status": "error",
+                                           "detail": f"{exc.__class__.__name__}: enrichment unavailable"}}
+    else:
+        inventory, vulnerabilities = [], []
+        provider_status = {name: {"provider": name, "status": "disabled", "detail": ""}
+                           for name in ("nvd", "searchsploit", "cisa_kev", "epss")}
+    result["product_inventory"] = inventory
+    result["vulnerabilities"] = vulnerabilities
+    result["intelligence_status"] = provider_status
     result["tls_assessments"] = [
         assessment.to_dict() for assessment in tls_evidence
     ]
@@ -148,16 +180,18 @@ def discover_target(
     result["traffic_source"] = redact_sensitive(traffic.source)
     result["findings"] = findings
     try:
-        correlations = correlate_assessment(result)
+        correlations = [enrich_finding(item, scope) for item in correlate_assessment(result)]
     except Exception as exc:  # correlation cannot invalidate completed assessment data
         LOGGER.warning("Correlation engine failed: %s", exc)
         correlations = []
     result["correlations"] = correlations
     result["summary"] = {
         "total_findings": len(findings),
+        "total_vulnerabilities": len(vulnerabilities),
         "total_correlations": len(correlations),
         "by_severity": severity_counts,
         "correlations_by_severity": summarise_findings(correlations),
+        "vulnerabilities_by_severity": _summarise_vulnerabilities(vulnerabilities),
     }
     # Apply the same final safety boundary to JSON, API callers, reports, and UI.
     result = redact_sensitive(result)
@@ -171,3 +205,13 @@ def discover_target(
         raise OSError(f"Could not save scan output in {output_dir}: {exc}") from exc
     LOGGER.info("Saved raw XML to %s and parsed JSON to %s", xml_path, json_path)
     return result
+
+
+def _summarise_vulnerabilities(vulnerabilities: list[dict[str, Any]]) -> dict[str, int]:
+    """Count intrinsic CVSS severity independently from static finding severity."""
+    counts = {name: 0 for name in ("critical", "high", "medium", "low", "informational")}
+    for item in vulnerabilities:
+        severity = str(item.get("cvss_severity", "")).lower()
+        if severity in counts:
+            counts[severity] += 1
+    return counts

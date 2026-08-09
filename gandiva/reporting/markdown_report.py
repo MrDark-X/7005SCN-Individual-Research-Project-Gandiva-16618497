@@ -3,23 +3,29 @@
 from typing import Any, Mapping
 
 from gandiva.reporting.common import SEVERITY_ORDER, integer, ordered_findings, recommendations, records, severity_counts, text
+from gandiva.utils.redaction import redact_sensitive
 
 
 def render_markdown(result: Mapping[str, Any]) -> str:
     """Render a GitHub- and appendix-friendly Markdown report."""
-    findings, correlations = ordered_findings(result), records(result, "correlations")
+    result = redact_sensitive(result)
+    findings, vulnerabilities, correlations = ordered_findings(result), records(result, "vulnerabilities"), records(result, "correlations")
     total_f = _count(result, "total_findings", len(findings))
     total_c = _count(result, "total_correlations", len(correlations))
+    total_v = _count(result, "total_vulnerabilities", len(vulnerabilities))
     lines = ["# Project Gandiva", "", "## Integrated Vulnerability Assessment Report", "",
              f"- Target: {_md(result.get('scan_target') or result.get('input_target') or 'Unknown')}",
              f"- Scan timestamp: {_md(result.get('scanned_at') or 'Unavailable')}",
              f"- Report generation timestamp: {_md(result.get('report_generated_at'))}", "",
              "## Executive Summary", "",
-             f"The assessment identified {total_f} findings and {total_c} correlated security issues. The highest observed severity was {_highest(result).title()}.", "",
+             f"The assessment identified {total_f} detection findings, {total_v} known-vulnerability matches, and {total_c} correlated security issues. The highest observed severity was {_highest(result).title()}.", "",
              "## Assessment Scope", "", f"- Services discovered: {len(records(result, 'services'))}",
              f"- HTTP assessment ran: {'Yes' if records(result, 'http_assessments') else 'No'}",
              f"- TLS assessment ran: {'Yes' if records(result, 'tls_assessments') else 'No'}",
              f"- Traffic analysis ran: {'Yes' if records(result, 'traffic_assessments') else 'No'}", "",
+             "## Exposure Context", "", f"- Target scope: {_md(result.get('target_scope') or 'unknown')}",
+             f"- Internet exposure: {_md(result.get('internet_exposure') or 'unknown')}",
+             "- Address scope does not prove Internet exposure.", "",
              "## Severity Breakdown", "", "| Severity | Count |", "|---|---:|"]
     counts = severity_counts(result)
     lines.extend(f"| {level.title()} | {counts[level]} |" for level in SEVERITY_ORDER)
@@ -30,21 +36,40 @@ def render_markdown(result: Mapping[str, Any]) -> str:
             lines.append(_row([item.get("target_address") or item.get("hostname"), item.get("port_number"), item.get("protocol"), item.get("service_name"), item.get("product"), item.get("version"), item.get("port_state")]))
     else:
         lines.append("| No services recorded |  |  |  |  |  |  |")
-    lines.extend(["", "## Findings", ""])
+    lines.extend(["", "## Detection Findings", ""])
     if not findings:
         lines.extend(["No findings were recorded.", ""])
     for item in findings:
         lines.extend([f"### {_md(item.get('finding_id'))} — {_md(item.get('title'))}", "",
-                      f"- Severity: {_md(item.get('severity'))}", f"- Confidence: {_md(item.get('confidence'))}",
+                      f"- Severity: {_md(item.get('severity'))}", f"- Class: {_md(item.get('finding_class'))}",
+                      f"- Validation: {_md(item.get('validation_state'))}", f"- Scope: {_md(item.get('target_scope'))}",
+                      f"- Internet exposure: {_md(item.get('internet_exposure'))}", f"- Confidence: {_md(item.get('confidence'))}",
                       f"- Source: {_md(item.get('source'))}", f"- Endpoint: {_md(item.get('target'))}:{_md(item.get('port'))}",
                       f"- Protocol: {_md(item.get('protocol'))}", "", f"Description: {_md(item.get('description'))}", "",
                       f"Evidence: {_md(item.get('evidence'))}", "", f"Recommendation: {_md(item.get('recommendation'))}", ""])
+    lines.extend(["## Known Vulnerabilities", ""])
+    if not vulnerabilities:
+        lines.extend(["No known-vulnerability matches were recorded.", ""])
+    for item in vulnerabilities:
+        lines.extend([f"### {_md(item.get('cve_id'))} — {_md(item.get('title'))}", "",
+                      f"- Affected service: {_md(item.get('target'))}:{_md(item.get('port'))}",
+                      f"- Product / detected version: {_md(item.get('product'))} {_md(item.get('detected_version'))}",
+                      f"- Version match: {_md(item.get('match_status'))} ({_md(item.get('match_confidence'))})",
+                      f"- CVSS: {_md(item.get('cvss_score'))} {_md(item.get('cvss_severity'))}",
+                      f"- CVSS vector: {_md(item.get('cvss_vector'))}", f"- Priority: {_md(item.get('priority'))}",
+                      f"- Public exploit: {_md(item.get('public_exploit_available'))}", f"- CISA KEV: {_md(item.get('cisa_kev'))}",
+                      f"- Exploit-DB references: {_md(_join(item.get('exploitdb_ids')))}",
+                      f"- EPSS score / percentile: {_md(item.get('epss_score'))} / {_md(item.get('epss_percentile'))}",
+                      f"- Exploitability: {_md(item.get('exploitability_status'))}", f"- CWE: {_md(_join(item.get('cwe_ids')))}",
+                      f"- Affected range: {_md(item.get('affected_version_expression'))}",
+                      f"- References: {_md(_join(item.get('references')))}", "",
+                      f"Description: {_md(item.get('description'))}", "", f"Recommendation: {_md(item.get('remediation'))}", ""])
     lines.extend(["## Correlated Findings", "", "Correlations combine multiple pieces of evidence and remain distinct from raw findings.", ""])
     if not correlations:
         lines.extend(["No correlations were produced.", ""])
     for item in correlations:
         lines.extend([f"### {_md(item.get('correlation_id'))} — {_md(item.get('title'))}", "",
-                      f"- Severity: {_md(item.get('severity'))}", f"- Confidence: {_md(item.get('confidence'))}",
+                      f"- Severity: {_md(item.get('severity'))}", f"- Priority: {_md(item.get('priority'))}", f"- Confidence: {_md(item.get('confidence'))}",
                       f"- Endpoint: {_md(item.get('target'))}:{_md(item.get('port'))}", f"- Sources: {_md(_join(item.get('sources')))}",
                       f"- Related findings: {_md(_join(item.get('related_finding_ids')))}", "",
                       f"Correlation reason: {_md(item.get('correlation_reason'))}", "", "Evidence:"])
@@ -100,4 +125,6 @@ def _count(result: Mapping[str, Any], key: str, fallback: int) -> int:
 
 def _highest(result: Mapping[str, Any]) -> str:
     first, second = severity_counts(result), severity_counts(result, True)
-    return next((level for level in SEVERITY_ORDER if first[level] or second[level]), "informational")
+    vulnerability = result.get("summary", {}).get("vulnerabilities_by_severity", {})
+    return next((level for level in SEVERITY_ORDER if first[level] or second[level] or
+                 (isinstance(vulnerability, Mapping) and vulnerability.get(level))), "informational")

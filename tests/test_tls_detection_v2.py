@@ -45,7 +45,7 @@ class TlsV2Tests(unittest.TestCase):
             item for item in detect_tls_findings([evidence(tls_compression=True)])
             if item["finding_id"] == "GDV-TLS-013"
         )
-        self.assertEqual(compression["severity"], "high")
+        self.assertEqual(compression["severity"], "medium")
         self.assertTrue(_forward_secrecy("TLSv1.3", "TLS_AES_256_GCM_SHA384"))
         self.assertTrue(_forward_secrecy("TLSv1.2", "ECDHE-RSA-AES256-GCM-SHA384"))
         self.assertFalse(_forward_secrecy("TLSv1.2", "AES256-SHA"))

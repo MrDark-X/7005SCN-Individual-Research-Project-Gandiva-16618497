@@ -1,22 +1,30 @@
-# Project Gandiva — Detection Matrix v2.0
+# Project Gandiva — Detection Matrix v2.1
 
 Project Gandiva is an independent Python vulnerability-assessment prototype.
 The current release combines the assessment and correlation engines with
 HTML, Markdown, and CSV reporting plus the lightweight Flask Web UI v1. It
-contains no exploitation, injection, brute force, CVE lookup, database
+contains no exploitation, injection, brute force, database
 storage, authentication, scheduler, or REST API.
 
-Detection Matrix v2.0 implements and tests all 120 frozen rules: 21 network,
+Detection Matrix v2.1 retains all 120 frozen rules: 21 network,
 37 web, 16 TLS, 26 passive-traffic, and 20 correlation rules. This retains all
 47 v1.5 rules and adds 73 conservatively gated v2 rules.
-See `docs/detection-matrix-v2.0.md` for
+See `docs/detection-matrix-v2.1.md` for
 the complete traceability matrix. These rules are not all exploitable
 vulnerabilities; many are informational observations or security indicators.
 
 The v2 additions include bounded, non-state-changing service checks; curated
 HTTP endpoint probes; normalized offline technology intelligence; expanded TLS
 and passive protocol evidence; and endpoint-aligned correlations. Cloud-specific
-assessment is outside v2.0 scope.
+assessment is outside v2.1 scope.
+
+V2.1 distinguishes observations, exposures, hardening issues,
+misconfigurations, vulnerability indicators, passive evidence, and
+correlations. Public address scope does not prove Internet exposure. Optional
+dynamic CVE enrichment is stored separately in `vulnerabilities`; it is not
+counted as additional matrix rules. CVSS severity, exploitability metadata, and
+operational priority remain separate concepts. See
+`docs/vulnerability-intelligence-v2.1.md`.
 
 ## Requirements
 
@@ -43,6 +51,7 @@ python -m gandiva.main example.com --pcap lab-traffic.pcapng
 python -m gandiva.main example.com --capture-interface eth0 --capture-seconds 30
 python -m gandiva.main example.com --report-format html
 python -m gandiva.main example.com --report-format all --report-dir outputs/reports
+python -m gandiva.main example.com --no-vulnerability-intelligence
 ```
 
 Exactly one IPv4 address, DNS hostname, or HTTP(S) URL is accepted. For a URL,
@@ -57,8 +66,18 @@ scan result and adds network findings plus severity counts. Use `--output-dir`
 to select a different directory and `--timeout` to bound Nmap execution time.
 
 The engine reports host reachability, open TCP ports, identified services, and
-identified product versions as informational observations. Only configured
-risky-service ports generate medium or high findings.
+identified product versions as informational observations. Risky and
+administrative service reachability is a scope-aware exposure: it is not a
+vulnerability and never proves Internet exposure. Specific, actively confirmed
+configuration rules retain their documented security severity.
+
+Vulnerability intelligence is enabled by default and uses reliable CPE evidence
+for bounded NVD API 2.0 lookup. `NVD_API_KEY` is optional environment
+configuration. SearchSploit is used only when installed, and CISA KEV
+enrichment is non-fatal. Provider status is recorded transparently. EPSS fields
+are defined, but its live provider is disabled in this release. No exploit is
+executed, and CVSS severity is never reduced because public exploit metadata is
+missing.
 
 Open Nmap services on ports 80, 443, 8000, 8080, and 8443 are assessed as web
 services. Services on other ports are included when Nmap explicitly identifies
@@ -107,8 +126,9 @@ This approach reduces the manual effort needed to connect active and passive
 observations and may reduce false-positive interpretation. It does not eliminate
 false positives: capture completeness, service identification, network address
 translation, and heuristic traffic detections still require analyst judgement.
-The summary preserves `by_severity` for ordinary findings and adds
-`total_correlations` plus `correlations_by_severity`.
+The summary preserves `by_severity` for static findings and adds
+`total_vulnerabilities`, `vulnerabilities_by_severity`, `total_correlations`,
+and `correlations_by_severity`.
 
 ## Professional reporting
 
@@ -122,7 +142,7 @@ The default `--report-format json` preserves existing behaviour. `html`,
 `outputs/reports` by default; `all` creates all three. HTML is standalone,
 offline, escaped, print-friendly, and contains no remote scripts or tracking.
 Markdown supports technical documentation and dissertation appendices. CSV
-normalises both findings and correlations for further analysis. Together these
+normalises findings, vulnerability records, and correlations for further analysis. Together these
 formats support executive interpretation without obscuring technical evidence.
 
 All report inputs pass through recursive sensitive-data redaction. HTTP headers

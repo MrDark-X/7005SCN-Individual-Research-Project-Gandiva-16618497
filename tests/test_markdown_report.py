@@ -13,7 +13,7 @@ class MarkdownReportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             generated = ReportBuilder(sample_result()).generate(["markdown"], Path(directory))
             output = Path(generated.paths["markdown"]).read_text(encoding="utf-8")
-        for heading in ("## Executive Summary", "## Discovered Services", "## Findings", "## Correlated Findings", "## TLS Assessment", "## Passive Traffic Assessment", "## Recommendations Summary", "## Methodology and Limitations"):
+        for heading in ("## Executive Summary", "## Discovered Services", "## Detection Findings", "## Known Vulnerabilities", "## Correlated Findings", "## TLS Assessment", "## Passive Traffic Assessment", "## Recommendations Summary", "## Methodology and Limitations"):
             self.assertIn(heading, output)
         self.assertIn("nginx", output)
         self.assertNotIn("password-secret", output)

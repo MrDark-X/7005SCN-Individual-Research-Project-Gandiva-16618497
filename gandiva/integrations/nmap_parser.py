@@ -76,6 +76,7 @@ def parse_nmap_xml(xml_text: str) -> dict[str, Any]:
                         if service_element is not None
                         else ""
                     ),
+                    cpe=_service_cpe(service_element),
                 )
             )
 
@@ -126,3 +127,11 @@ def _host_address(host_element: ET.Element) -> str:
         if address.get("addrtype") == "ipv4":
             return address.get("addr", "")
     return addresses[0].get("addr", "") if addresses else ""
+
+
+def _service_cpe(service_element: ET.Element | None) -> str:
+    """Return the first service CPE emitted by Nmap, if present."""
+    if service_element is None:
+        return ""
+    cpe = service_element.find("cpe")
+    return (cpe.text or "").strip() if cpe is not None else ""

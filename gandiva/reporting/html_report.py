@@ -5,27 +5,32 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from gandiva.reporting.common import SEVERITY_ORDER, integer, ordered_findings, recommendations, records, severity_counts, text
+from gandiva.utils.redaction import redact_sensitive
 
 _TEMPLATE_DIR = Path(__file__).with_name("templates")
 
 
 def render_html(result: Mapping[str, Any]) -> str:
     """Render an offline standalone report from structured assessment data."""
+    result = redact_sensitive(result)
     template = (_TEMPLATE_DIR / "report.html").read_text(encoding="utf-8")
     css = (_TEMPLATE_DIR / "styles.css").read_text(encoding="utf-8")
     target = _e(result.get("scan_target") or result.get("input_target") or "Unknown")
     findings = ordered_findings(result)
     correlations = records(result, "correlations")
+    vulnerabilities = records(result, "vulnerabilities")
     total_findings = _summary_count(result, "total_findings", len(findings))
     total_correlations = _summary_count(result, "total_correlations", len(correlations))
+    total_vulnerabilities = _summary_count(result, "total_vulnerabilities", len(vulnerabilities))
     highest = _highest(result)
-    narrative = (f"The assessment identified {total_findings} findings and {total_correlations} "
+    narrative = (f"The assessment identified {total_findings} detection findings, "
+                 f"{total_vulnerabilities} known-vulnerability matches, and {total_correlations} "
                  f"correlated security issues. The highest observed severity was {highest.title()}.")
     body = "".join((
         _cover(result, target),
         _section("Executive Summary", f"<p>{escape(narrative)}</p>"),
-        _scope(result, target), _severity(result), _services(result),
-        _findings(findings), _correlations(correlations), _http(result),
+        _scope(result, target), _exposure(result), _severity(result), _services(result),
+        _findings(findings), _vulnerabilities(vulnerabilities), _correlations(correlations), _http(result),
         _tls(result), _traffic(result), _recommendations(result), _methodology(),
     ))
     return template.replace("{{CSS}}", css).replace("{{TITLE}}", f"Gandiva report — {target}").replace("{{BODY}}", body)
@@ -52,6 +57,14 @@ def _scope(result: Mapping[str, Any], target: str) -> str:
     return _section("Assessment Scope", "<dl class=\"scope\">" + "".join(f"<dt>{_e(k)}</dt><dd>{_e(v)}</dd>" for k, v in rows) + "</dl>")
 
 
+def _exposure(result: Mapping[str, Any]) -> str:
+    rows = [("Target scope", result.get("target_scope") or "unknown"),
+            ("Internet exposure", result.get("internet_exposure") or "unknown")]
+    return _section("Exposure Context", "<dl class=\"scope\">" + "".join(
+        f"<dt>{_e(key)}</dt><dd>{_e(value)}</dd>" for key, value in rows) + "</dl>"
+        "<p>Address scope describes routing context; it does not prove Internet exposure.</p>")
+
+
 def _severity(result: Mapping[str, Any]) -> str:
     counts = severity_counts(result)
     cards = "".join(f'<div class="severity-card severity-{level}"><span>{level.title()}</span><strong>{counts[level]}</strong></div>' for level in SEVERITY_ORDER)
@@ -74,25 +87,51 @@ def _services(result: Mapping[str, Any]) -> str:
 
 def _findings(items: list[Mapping[str, Any]]) -> str:
     if not items:
-        return _section("Findings", "<p>No findings were recorded.</p>")
+        return _section("Detection Findings", "<p>No detection findings were recorded.</p>")
     chunks = []
     for severity in SEVERITY_ORDER:
         group = [item for item in items if text(item.get("severity")).lower() == severity]
         if group:
             chunks.append(f'<h3 class="severity-heading severity-{severity}">{severity.title()}</h3>')
             chunks.extend(_finding_card(item) for item in group)
-    return _section("Findings", "".join(chunks))
+    return _section("Detection Findings", "".join(chunks))
 
 
 def _finding_card(item: Mapping[str, Any]) -> str:
     severity = text(item.get("severity")).lower()
-    details = [("Confidence", item.get("confidence")), ("Source", item.get("source")), ("Target", item.get("target")),
+    details = [("Class", item.get("finding_class")), ("Validation", item.get("validation_state")),
+               ("Scope", item.get("target_scope")), ("Internet exposure", item.get("internet_exposure")),
+               ("Confidence", item.get("confidence")), ("Source", item.get("source")), ("Target", item.get("target")),
                ("Port", item.get("port")), ("Protocol", item.get("protocol"))]
     return (f'<article class="record"><h4>{_e(item.get("finding_id"))} — {_e(item.get("title"))} '
             f'<span class="badge severity-{_e(severity)}">{_e(severity)}</span></h4>'
             f'<dl>{"".join(f"<dt>{_e(k)}</dt><dd>{_e(v)}</dd>" for k, v in details)}</dl>'
             f'<p><strong>Description:</strong> {_e(item.get("description"))}</p><p><strong>Evidence:</strong> {_e(item.get("evidence"))}</p>'
             f'<p><strong>Recommendation:</strong> {_e(item.get("recommendation"))}</p></article>')
+
+
+def _vulnerabilities(items: list[Mapping[str, Any]]) -> str:
+    if not items:
+        return _section("Known Vulnerabilities", "<p>No known-vulnerability matches were recorded.</p>")
+    cards = []
+    for item in items:
+        cards.append(f'<article class="record"><h4>{_e(item.get("cve_id"))} — {_e(item.get("title"))}</h4>'
+                     f'<p><span class="badge severity-{_e(item.get("cvss_severity"))}">{_e(item.get("cvss_severity"))}</span> '
+                     f'CVSS {_e(item.get("cvss_score"))} · Priority: {_e(item.get("priority"))}</p>'
+                     f'<dl><dt>Service</dt><dd>{_e(item.get("target"))}:{_e(item.get("port"))}</dd>'
+                     f'<dt>Product</dt><dd>{_e(item.get("product"))} {_e(item.get("detected_version"))}</dd>'
+                     f'<dt>Version match</dt><dd>{_e(item.get("match_status"))} ({_e(item.get("match_confidence"))})</dd>'
+                     f'<dt>Public exploit</dt><dd>{_e(item.get("public_exploit_available"))}</dd>'
+                     f'<dt>Exploit-DB references</dt><dd>{_e(_join(item.get("exploitdb_ids")))}</dd>'
+                     f'<dt>CISA KEV</dt><dd>{_e(item.get("cisa_kev"))}</dd>'
+                     f'<dt>EPSS</dt><dd>{_e(item.get("epss_score"))} / {_e(item.get("epss_percentile"))}</dd>'
+                     f'<dt>Exploitability</dt><dd>{_e(item.get("exploitability_status"))}</dd></dl>'
+                     f'<p>{_e(item.get("description"))}</p><p><strong>CWE:</strong> {_e(_join(item.get("cwe_ids")))}</p>'
+                     f'<p><strong>CVSS vector:</strong> {_e(item.get("cvss_vector"))}</p>'
+                     f'<p><strong>Affected range:</strong> {_e(item.get("affected_version_expression"))}</p>'
+                     f'<p><strong>References:</strong> {_e(_join(item.get("references")))}</p>'
+                     f'<p><strong>Recommendation:</strong> {_e(item.get("remediation"))}</p></article>')
+    return _section("Known Vulnerabilities", "".join(cards))
 
 
 def _correlations(items: list[Mapping[str, Any]]) -> str:
@@ -111,7 +150,7 @@ def _correlations(items: list[Mapping[str, Any]]) -> str:
         related = item.get("related_finding_ids", [])
         cards.append(f'<article class="record correlation"><h4>{_e(item.get("correlation_id"))} — {_e(item.get("title"))}</h4>'
                      f'<p><span class="badge severity-{_e(item.get("severity"))}">{_e(item.get("severity"))}</span> '
-                     f'Confidence: {_e(item.get("confidence"))}</p><p><strong>Endpoint:</strong> {_e(item.get("target"))}:{_e(item.get("port"))}</p>'
+                     f'Confidence: {_e(item.get("confidence"))} · Priority: {_e(item.get("priority"))}</p><p><strong>Endpoint:</strong> {_e(item.get("target"))}:{_e(item.get("port"))}</p>'
                      f'<p><strong>Sources:</strong> {_e(_join(sources))}</p><p><strong>Reason:</strong> {_e(item.get("correlation_reason"))}</p>'
                      f'<ul>{"".join(evidence_rows)}</ul><p><strong>Related findings:</strong> {_e(_join(related))}</p>'
                      f'<p><strong>Recommendation:</strong> {_e(item.get("recommendation"))}</p></article>')
@@ -182,6 +221,7 @@ def _summary_count(result: Mapping[str, Any], key: str, fallback: int) -> int:
 def _highest(result: Mapping[str, Any]) -> str:
     finding_counts, correlation_counts = severity_counts(result), severity_counts(result, True)
     for severity in SEVERITY_ORDER:
-        if finding_counts[severity] or correlation_counts[severity]:
+        vulnerabilities = result.get("summary", {}).get("vulnerabilities_by_severity", {})
+        if finding_counts[severity] or correlation_counts[severity] or (isinstance(vulnerabilities, Mapping) and vulnerabilities.get(severity)):
             return severity
     return "informational"

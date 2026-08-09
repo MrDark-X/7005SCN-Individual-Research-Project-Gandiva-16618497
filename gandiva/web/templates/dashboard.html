@@ -5,8 +5,9 @@
 <div class="row g-3 mb-4">
   <div class="col-md-3"><div class="metric-card"><span>Scans completed</span><strong>{{ stats.scans_completed }}</strong></div></div>
   <div class="col-md-3"><div class="metric-card"><span>Latest target</span><strong class="small-value">{{ stats.latest_target or '—' }}</strong></div></div>
-  <div class="col-md-3"><div class="metric-card"><span>Latest findings</span><strong>{{ stats.latest_findings }}</strong></div></div>
-  <div class="col-md-3"><div class="metric-card"><span>Latest correlations</span><strong>{{ stats.latest_correlations }}</strong></div></div>
+  <div class="col-md-3"><div class="metric-card"><span>Detection findings</span><strong>{{ stats.latest_findings }}</strong></div></div>
+  <div class="col-md-3"><div class="metric-card"><span>Known vulnerabilities</span><strong>{{ stats.latest_vulnerabilities }}</strong></div></div>
+  <div class="col-md-3"><div class="metric-card"><span>Correlations</span><strong>{{ stats.latest_correlations }}</strong></div></div>
 </div>
 <div class="row g-3 mb-4">
 {% for name in ['critical', 'high', 'medium', 'low', 'informational'] %}

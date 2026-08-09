@@ -12,6 +12,14 @@
       <label class="form-check-label" for="allow_untrusted_tls">Allow a second unverified TLS request for HTTP evidence collection</label>
     </div>
     <div class="alert alert-warning mt-3 mb-0 small">Use this option only in an authorised controlled environment. Normal certificate validation always runs first and its error remains recorded.</div>
+    <fieldset class="mt-4"><legend class="h6">Vulnerability intelligence</legend>
+      <div class="form-check"><input class="form-check-input" type="checkbox" id="enable_vulnerability_intelligence" name="enable_vulnerability_intelligence" checked><label class="form-check-label" for="enable_vulnerability_intelligence">Enable vulnerability intelligence</label></div>
+      <div class="row mt-2"><div class="col-sm form-check ms-3"><input class="form-check-input" type="checkbox" name="enable_nvd" id="enable_nvd" checked><label for="enable_nvd">NVD</label></div>
+      <div class="col-sm form-check ms-3"><input class="form-check-input" type="checkbox" name="enable_searchsploit" id="enable_searchsploit" checked><label for="enable_searchsploit">SearchSploit (if installed)</label></div>
+      <div class="col-sm form-check ms-3"><input class="form-check-input" type="checkbox" name="enable_kev" id="enable_kev" checked><label for="enable_kev">CISA KEV</label></div>
+      <div class="col-sm form-check ms-3"><input class="form-check-input" type="checkbox" name="enable_epss" id="enable_epss"><label for="enable_epss">EPSS (provider optional)</label></div></div>
+      <div class="form-text">NVD_API_KEY is read from the server environment. Provider failure never aborts an assessment.</div>
+    </fieldset>
     <button class="btn btn-primary mt-4" type="submit" id="scanSubmit">Start Assessment</button>
     <span class="ms-3 text-secondary d-none" id="scanRunning">Assessment running…</span>
   </form>

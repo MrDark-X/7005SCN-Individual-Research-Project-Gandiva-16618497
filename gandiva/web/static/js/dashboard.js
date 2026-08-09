@@ -15,4 +15,20 @@ document.addEventListener('DOMContentLoaded', () => {
     row.classList.toggle('d-none', !(matchSeverity && matchSource && matchText));
   });
   [severity,source,search].filter(Boolean).forEach(element => element.addEventListener(element.tagName === 'INPUT' ? 'input' : 'change', filter));
+  const vulnerabilitySeverity = document.getElementById('vulnerabilitySeverity');
+  const vulnerabilityConfidence = document.getElementById('vulnerabilityConfidence');
+  const vulnerabilityPriority = document.getElementById('vulnerabilityPriority');
+  const vulnerabilityKev = document.getElementById('vulnerabilityKev');
+  const vulnerabilityExploit = document.getElementById('vulnerabilityExploit');
+  const vulnerabilitySearch = document.getElementById('vulnerabilitySearch');
+  const filterVulnerabilities = () => document.querySelectorAll('.vulnerability-row').forEach(row => {
+    const matchSeverity = !vulnerabilitySeverity.value || row.dataset.severity === vulnerabilitySeverity.value;
+    const matchConfidence = !vulnerabilityConfidence.value || row.dataset.confidence === vulnerabilityConfidence.value;
+    const matchPriority = !vulnerabilityPriority.value || row.dataset.priority === vulnerabilityPriority.value;
+    const matchKev = !vulnerabilityKev.value || row.dataset.kev === vulnerabilityKev.value;
+    const matchExploit = !vulnerabilityExploit.value || row.dataset.exploit === vulnerabilityExploit.value;
+    const matchText = !vulnerabilitySearch.value || row.dataset.search.toLowerCase().includes(vulnerabilitySearch.value.toLowerCase());
+    row.classList.toggle('d-none', !(matchSeverity && matchConfidence && matchPriority && matchKev && matchExploit && matchText));
+  });
+  [vulnerabilitySeverity,vulnerabilityConfidence,vulnerabilityPriority,vulnerabilityKev,vulnerabilityExploit,vulnerabilitySearch].filter(Boolean).forEach(element => element.addEventListener(element.tagName === 'INPUT' ? 'input' : 'change', filterVulnerabilities));
 });

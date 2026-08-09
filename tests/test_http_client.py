@@ -4,7 +4,7 @@ import ssl
 import unittest
 from unittest.mock import MagicMock, patch
 
-from gandiva.integrations.http_client import HttpClient, HttpClientConfig
+from gandiva.integrations.http_client import HttpClient, HttpClientConfig, _evidence_url
 from gandiva.main import build_parser
 from gandiva.models.http import HttpResponseEvidence
 
@@ -23,6 +23,7 @@ class HttpClientTests(unittest.TestCase):
             ("Set-Cookie", "sessionid=planted-cookie-secret; SameSite=None; HttpOnly"),
             ("Authorization", "Bearer planted-authorization-secret"),
             ("Proxy-Authorization", "Basic planted-proxy-secret"),
+            ("Location", "/next?token=planted-location-secret"),
         ]
         response.read.return_value = b"<h1>Hello</h1>"
         connection = connection_class.return_value
@@ -51,6 +52,8 @@ class HttpClientTests(unittest.TestCase):
         serialized = str(evidence.to_dict())
         for secret in ("planted-cookie-secret", "planted-authorization-secret", "planted-proxy-secret"):
             self.assertNotIn(secret, serialized)
+        self.assertNotIn("planted-location-secret", serialized)
+        self.assertEqual(evidence.response_headers["location"], "/next")
         self.assertEqual(evidence.cookies[0].name, "sessionid")
         self.assertEqual(evidence.cookies[0].samesite, "none")
         methods = [call.args[0] for call in connection.request.call_args_list]
@@ -61,6 +64,10 @@ class HttpClientTests(unittest.TestCase):
         )
         self.assertNotIn("PUT", methods)
         self.assertNotIn("DELETE", methods)
+
+    def test_redirect_evidence_discards_query_credentials(self) -> None:
+        value = _evidence_url("https://user:secret@example.test:443/login?token=planted#fragment")
+        self.assertEqual(value, "https://example.test:443/login")
 
     @patch(
         "gandiva.integrations.http_client.http.client.HTTPConnection",

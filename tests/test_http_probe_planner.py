@@ -120,6 +120,12 @@ class PlannerSafetyTests(unittest.TestCase):
         self.assertTrue(all(path.startswith("/") for path in calls))
         self.assertLessEqual(len(calls), DEFAULT_MAX_PROBES)
 
+    def test_consecutive_transport_failures_stop_probe_plan_early(self):
+        planner = HttpProbePlanner(ProbePlannerConfig(max_probes=40, max_consecutive_failures=3))
+        with patch.object(planner, "_request", side_effect=TimeoutError("offline")) as request:
+            self.assertEqual(planner.assess(WebEndpoint("host.test", 80, "http")), [])
+        self.assertEqual(request.call_count, 3)
+
     @patch("gandiva.integrations.http_probe_planner.http.client.HTTPConnection")
     def test_response_read_is_strictly_bounded(self, connection_class):
         response = MagicMock(status=200)

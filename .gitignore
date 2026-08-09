@@ -4,5 +4,6 @@ __pycache__/
 *.pyo
 *.log
 .pytest_cache/
+.ruff_cache/
 outputs/*
 !outputs/.gitkeep

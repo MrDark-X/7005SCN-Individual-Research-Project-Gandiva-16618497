@@ -18,7 +18,7 @@ class HtmlReportTests(unittest.TestCase):
 
     def test_html_report_sections_and_counts(self):
         output = self.render()
-        for value in ("Integrated Vulnerability Assessment Report", "The assessment identified 2 findings and 1 correlated security issues", "nginx", "GDV-TLS-001", "GDV-COR-005", "TLSv1.3", "capture.pcapng"):
+        for value in ("Integrated Vulnerability Assessment Report", "2 detection findings, 0 known-vulnerability matches, and 1 correlated security issues", "nginx", "GDV-TLS-001", "GDV-COR-005", "TLSv1.3", "capture.pcapng"):
             self.assertIn(value, output)
 
     def test_empty_findings_correlations_and_traffic(self):
@@ -26,7 +26,7 @@ class HtmlReportTests(unittest.TestCase):
         result.update(findings=[], correlations=[], traffic_assessments=[])
         result["summary"].update(total_findings=0, total_correlations=0)
         output = self.render(result)
-        self.assertIn("No findings were recorded", output)
+        self.assertIn("No detection findings were recorded", output)
         self.assertIn("No correlations were produced", output)
         self.assertIn("No data was recorded", output)
 

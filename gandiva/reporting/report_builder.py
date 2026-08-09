@@ -102,7 +102,8 @@ def _expand_formats(formats: Sequence[str]) -> list[str]:
 def _normalise(result: dict[str, Any]) -> dict[str, Any]:
     """Drop malformed collection members while preserving scalar evidence."""
     for key in ("hosts", "services", "http_assessments", "tls_assessments",
-                "traffic_assessments", "findings", "correlations"):
+                "traffic_assessments", "findings", "vulnerabilities", "correlations",
+                "product_inventory"):
         value = result.get(key, [])
         result[key] = [item for item in value if isinstance(item, Mapping)] if isinstance(value, list) else []
     summary = result.get("summary")

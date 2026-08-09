@@ -10,6 +10,7 @@ from gandiva.core.target import InvalidTargetError
 from gandiva.integrations.nmap_parser import NmapParseError
 from gandiva.integrations.nmap_runner import NmapError
 from gandiva.web.scan_manager import ScanManager
+from gandiva.utils.redaction import redact_sensitive
 
 web = Blueprint("web", __name__)
 _SAFE_HTTP_HEADERS = {
@@ -39,8 +40,16 @@ def new_scan():
         return render_template("new_scan.html")
     target = request.form.get("target", "").strip()
     allow_untrusted = request.form.get("allow_untrusted_tls") == "on"
+    intelligence = request.form.get("enable_vulnerability_intelligence") == "on"
     try:
-        stored = manager().run(target, allow_untrusted_tls=allow_untrusted)
+        stored = manager().run(
+            target, allow_untrusted_tls=allow_untrusted,
+            enable_vulnerability_intelligence=intelligence,
+            enable_nvd=request.form.get("enable_nvd") == "on",
+            enable_searchsploit=request.form.get("enable_searchsploit") == "on",
+            enable_kev=request.form.get("enable_kev") == "on",
+            enable_epss=request.form.get("enable_epss") == "on",
+        )
     except InvalidTargetError as exc:
         flash(str(exc), "danger")
         return render_template("new_scan.html", target=target), 400
@@ -57,7 +66,7 @@ def scan_result(scan_id):
     stored = manager().get(str(scan_id))
     if stored is None:
         abort(404)
-    result = stored.result
+    result = _normalise_result(redact_sensitive(stored.result))
     return render_template("result.html", scan=stored, result=result,
                            services=_services(result), http_rows=_http_rows(result))
 
@@ -81,12 +90,25 @@ def download_report(scan_id, report_format: str):
 def _services(result: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     services = result.get("services", [])
     if isinstance(services, list) and services:
-        return [item for item in services if isinstance(item, Mapping)]
+        return [_service_context(item, result) for item in services if isinstance(item, Mapping)]
     rows = []
     for host in result.get("hosts", []) if isinstance(result.get("hosts"), list) else []:
         if isinstance(host, Mapping) and isinstance(host.get("services"), list):
             rows.extend(item for item in host["services"] if isinstance(item, Mapping))
-    return rows
+    return [_service_context(item, result) for item in rows]
+
+
+def _service_context(service: Mapping[str, Any], result: Mapping[str, Any]) -> dict[str, Any]:
+    """Attach non-mutating vulnerability counts to a service presentation row."""
+    row = dict(service)
+    port = service.get("port_number")
+    matches = [item for item in result.get("vulnerabilities", [])
+               if isinstance(item, Mapping) and item.get("port") == port]
+    scores = [float(item["cvss_score"]) for item in matches
+              if isinstance(item.get("cvss_score"), (int, float))]
+    row.update(vulnerability_count=len(matches), highest_cvss=max(scores) if scores else None,
+               public_exploit_count=sum(item.get("public_exploit_available") is True for item in matches))
+    return row
 
 
 def _http_rows(result: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -101,3 +123,19 @@ def _http_rows(result: Mapping[str, Any]) -> list[dict[str, Any]]:
                         if isinstance(headers, Mapping) else {})
         rows.append({**item, "safe_headers": safe_headers})
     return rows
+
+
+def _normalise_result(value: Any) -> dict[str, Any]:
+    """Keep malformed optional records from breaking an otherwise valid result page."""
+    result = dict(value) if isinstance(value, Mapping) else {}
+    for key in ("hosts", "services", "findings", "vulnerabilities", "correlations",
+                "http_assessments", "tls_assessments", "traffic_assessments",
+                "technology_fingerprints"):
+        collection = result.get(key, [])
+        result[key] = ([item for item in collection if isinstance(item, Mapping)]
+                       if isinstance(collection, list) else [])
+    if not isinstance(result.get("summary"), Mapping):
+        result["summary"] = {}
+    if not isinstance(result.get("intelligence_status"), Mapping):
+        result["intelligence_status"] = {}
+    return result

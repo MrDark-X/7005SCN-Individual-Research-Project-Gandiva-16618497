@@ -8,6 +8,7 @@ def sample_result():
     recommendation = "Enable secure transport controls."
     return {
         "input_target": "host.test", "scan_target": "host.test", "scanned_at": "20260808T001139Z",
+        "detection_matrix_version": "2.1", "target_scope": "unknown", "internet_exposure": "unknown",
         "hosts": [{"target_address": "192.0.2.10", "hostname": "host.test", "host_status": "up", "services": [service]}],
         "services": [service],
         "http_assessments": [{"url": "https://host.test/", "status_code": 200,

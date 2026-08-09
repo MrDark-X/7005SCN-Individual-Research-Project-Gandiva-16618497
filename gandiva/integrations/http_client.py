@@ -6,7 +6,7 @@ import logging
 import re
 import socket
 import ssl
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from gandiva.models.http import CookieEvidence, HttpResponseEvidence
 
@@ -156,7 +156,11 @@ class HttpClient:
                 trace_status, trace_reflected, cors_origin, cors_credentials, allowed_methods = self._security_probes(
                     target, port, scheme, parsed.path or "/", verify_tls=verify_tls
                 )
-                safe_headers = {name: ("[REDACTED]" if name in _SENSITIVE_HEADERS else value) for name, value in headers.items()}
+                safe_headers = {
+                    name: ("[REDACTED]" if name in _SENSITIVE_HEADERS else
+                           _evidence_url(value) if name == "location" else value)
+                    for name, value in headers.items()
+                }
                 return HttpResponseEvidence(
                     target=target,
                     url=initial_url,
@@ -164,7 +168,7 @@ class HttpClient:
                     scheme=scheme,
                     status_code=response.status,
                     response_headers=safe_headers,
-                    final_url=current_url,
+                    final_url=_evidence_url(current_url),
                     response_length=length,
                     server_header=headers.get("server", ""),
                     content_type=content_type,
@@ -310,6 +314,17 @@ def _response_length(headers: dict[str, str], body: bytes) -> int:
         return int(headers.get("content-length", ""))
     except ValueError:
         return len(body)
+
+
+def _evidence_url(value: str) -> str:
+    """Discard URL credentials, query parameters, and fragments from evidence."""
+    parsed = urlsplit(value)
+    hostname = parsed.hostname or ""
+    try:
+        port = f":{parsed.port}" if parsed.port is not None else ""
+    except ValueError:
+        port = ""
+    return urlunsplit((parsed.scheme, f"{hostname}{port}", parsed.path or "/", "", ""))
 
 
 def _decode_body(body: bytes, content_type: str) -> str:

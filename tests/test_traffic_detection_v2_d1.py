@@ -30,8 +30,9 @@ class PassiveProtocolTests(unittest.TestCase):
 
     def test_default_severities_match_frozen_matrix(self):
         expected = {
-            "rdp": "medium", "vnc": "high", "tftp": "medium", "sip": "low",
-            "rtsp": "medium", "mqtt": "high", "amqp": "high", "imap": "high",
+            "rdp": "informational", "vnc": "medium", "tftp": "medium",
+            "sip": "informational", "rtsp": "informational", "mqtt": "medium",
+            "amqp": "medium", "imap": "high",
         }
         for protocol, severity in expected.items():
             with self.subTest(protocol=protocol):

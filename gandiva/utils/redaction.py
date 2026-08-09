@@ -3,6 +3,7 @@
 from collections.abc import Mapping, Sequence
 import re
 from typing import Any, Final
+from urllib.parse import urlsplit, urlunsplit
 
 REDACTED: Final[str] = "[REDACTED]"
 _SENSITIVE_KEYS: Final[frozenset[str]] = frozenset(
@@ -40,6 +41,7 @@ _SENSITIVE_SUFFIXES: Final[tuple[str, ...]] = (
     "-api-key",
     "-private-key",
 )
+_URL_KEYS: Final[frozenset[str]] = frozenset({"url", "final-url", "reference", "references"})
 _LABELLED_SECRET = re.compile(
     r"(?i)\b(password|passwd|pass|authorization|proxy[-_ ]authorization|"
     r"cookie|set[-_ ]cookie|token|bearer|jwt|api[-_ ]?key|secret|"
@@ -72,6 +74,8 @@ def redact_sensitive(value: Any) -> Any:
         for key, item in value.items():
             if isinstance(key, str) and _sensitive_key(key):
                 redacted[key] = REDACTED
+            elif isinstance(key, str) and _normalized_key(key) in _URL_KEYS:
+                redacted[key] = _redact_url_value(item)
             else:
                 redacted[key] = redact_sensitive(item)
         return redacted
@@ -98,5 +102,27 @@ def redact_text(value: str) -> str:
 
 
 def _sensitive_key(key: str) -> bool:
-    normalized = re.sub(r"[-_\s]+", "-", key.strip().lower())
+    normalized = _normalized_key(key)
     return normalized in _SENSITIVE_KEYS or normalized.endswith(_SENSITIVE_SUFFIXES)
+
+
+def _normalized_key(key: str) -> str:
+    return re.sub(r"[-_\s]+", "-", key.strip().lower())
+
+
+def _redact_url_value(value: Any) -> Any:
+    if isinstance(value, str):
+        try:
+            parsed = urlsplit(value)
+            if not parsed.scheme and value.startswith("/"):
+                return urlunsplit(("", "", parsed.path, "", ""))
+            if parsed.scheme not in {"http", "https"}:
+                return redact_text(value)
+            hostname = parsed.hostname or ""
+            port = f":{parsed.port}" if parsed.port is not None else ""
+            return urlunsplit((parsed.scheme, f"{hostname}{port}", parsed.path, "", ""))
+        except ValueError:
+            return REDACTED
+    if isinstance(value, Sequence) and not isinstance(value, (bytes, bytearray)):
+        return [_redact_url_value(item) for item in value]
+    return redact_sensitive(value)

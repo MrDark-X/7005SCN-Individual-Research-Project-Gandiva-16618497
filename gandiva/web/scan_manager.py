@@ -36,7 +36,10 @@ class ScanManager:
         self._run_lock = Lock()
         self._completed_count = 0
 
-    def run(self, target: str, *, allow_untrusted_tls: bool = False) -> StoredScan:
+    def run(self, target: str, *, allow_untrusted_tls: bool = False,
+            enable_vulnerability_intelligence: bool = True,
+            enable_nvd: bool = True, enable_searchsploit: bool = True,
+            enable_kev: bool = True, enable_epss: bool = False) -> StoredScan:
         """Validate and synchronously assess one target using the core scanner."""
         validated = validate_target(target)
         scan_id = str(uuid4())
@@ -44,7 +47,10 @@ class ScanManager:
         # Nmap/probe workloads in Flask's process-local manager.
         with self._run_lock:
             result = discover_target(
-                validated.original, allow_untrusted_tls=allow_untrusted_tls
+                validated.original, allow_untrusted_tls=allow_untrusted_tls,
+                enable_vulnerability_intelligence=enable_vulnerability_intelligence,
+                enable_nvd=enable_nvd, enable_searchsploit=enable_searchsploit,
+                enable_kev=enable_kev, enable_epss=enable_epss,
             )
             safe_result = redact_sensitive(result)
             generated = ReportBuilder(safe_result).generate(
@@ -81,6 +87,7 @@ class ScanManager:
             "latest": latest,
             "latest_target": result.get("scan_target") if latest else None,
             "latest_findings": summary.get("total_findings", 0) if isinstance(summary, Mapping) else 0,
+            "latest_vulnerabilities": summary.get("total_vulnerabilities", 0) if isinstance(summary, Mapping) else 0,
             "latest_correlations": summary.get("total_correlations", 0) if isinstance(summary, Mapping) else 0,
             "severity": _severity(summary),
         }

@@ -18,7 +18,11 @@ class DiscoveredService:
     product: str
     version: str
     extra_information: str
+    cpe: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serialisable representation of this service."""
-        return asdict(self)
+        result = asdict(self)
+        if not self.cpe:
+            result.pop("cpe")
+        return result

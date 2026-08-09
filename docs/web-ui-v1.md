@@ -70,15 +70,15 @@ The following sequence reflects the current implementation in
 5. Nmap-discovered web endpoints are assessed by `HttpClient`.
 6. `HttpProbePlanner` performs its curated, bounded endpoint probes; the web
    rules analyse the HTTP and endpoint evidence.
-7. Web technology fingerprints are normalized. The offline fixture-backed
-   intelligence matcher evaluates supplied intelligence records; the normal CLI
-   supplies none, so it performs no live vulnerability-database lookup.
+7. Web and Nmap product/version/CPE evidence is normalized and deduplicated.
+   Optional NVD, SearchSploit, and CISA KEV providers enrich dynamic CVE records
+   non-fatally; provider status remains visible when enrichment is unavailable.
 8. `TlsClient` assesses Nmap-discovered TLS endpoints and the TLS rules analyse
    the resulting evidence.
 9. `assess_traffic()` runs only when `--pcap` or `--capture-interface` requests
    optional TShark analysis; otherwise it returns an empty traffic result.
-10. Network, web, TLS, and redacted traffic findings join the unified finding
-    list and severity summary.
+10. Network, web, TLS, and redacted traffic findings join the static finding
+    list. Dynamic vulnerabilities remain a separate collection and summary.
 11. `correlate_assessment()` evaluates endpoint-aligned correlations after all
     assessment engines have completed.
 12. The enhanced JSON report is written under `outputs/nmap/`. Back in the CLI,
@@ -90,8 +90,9 @@ In compact form:
 ```text
 CLI parsing → target validation → discover_target()
 → Nmap/XML → bounded network checks → HTTP → bounded endpoint probes
-→ technology fingerprinting/offline intelligence → TLS → optional TShark
-→ findings → correlation → JSON → optional HTML/Markdown/CSV → terminal output
+→ technology/product inventory → optional vulnerability intelligence → TLS
+→ optional TShark → findings + vulnerabilities → correlation → JSON
+→ optional HTML/Markdown/CSV → terminal output
 ```
 
 ## Verified Web UI execution workflow
@@ -101,7 +102,7 @@ The browser posts the new-scan form to Flask. The route delegates to
 `gandiva.core.scanner.discover_target()` function used by the CLI. It redacts the
 completed result, invokes the existing `ReportBuilder` for HTML, Markdown, and
 CSV, and retains at most ten completed results in process memory. Flask then
-renders the unified services, findings, correlations, HTTP, TLS, traffic, and
+renders the unified services, findings, vulnerabilities, correlations, HTTP, TLS, traffic, and
 report links through escaped Jinja templates.
 
 ```text
