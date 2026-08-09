@@ -16,6 +16,7 @@ from gandiva.detections.network import detect_network_findings, summarise_findin
 from gandiva.detections.tls import detect_tls_findings, discover_tls_endpoints
 from gandiva.detections.web import detect_web_findings, discover_web_endpoints
 from gandiva.integrations.http_client import HttpClient, HttpClientConfig
+from gandiva.integrations.http_probe_planner import HttpProbePlanner, ProbePlannerConfig
 from gandiva.integrations.nmap_parser import parse_nmap_xml
 from gandiva.integrations.nmap_runner import NmapRunner
 from gandiva.integrations.tls_client import TlsClient, TlsClientConfig
@@ -43,6 +44,8 @@ def discover_target(
     traffic_reset_threshold: int = 5,
     traffic_syn_port_threshold: int = 20,
     network_check_timeout: float = 3.0,
+    http_probe_max_requests: int = 40,
+    http_probe_max_response_bytes: int = 64 * 1024,
 ) -> dict[str, Any]:
     """Run Nmap, HTTP, and TLS assessment and persist the unified report."""
     validated = validate_target(target)
@@ -83,11 +86,22 @@ def discover_target(
             allow_untrusted_tls=allow_untrusted_tls,
         )
     )
-    http_evidence = [
-        http_client.assess(endpoint.target, endpoint.port, endpoint.scheme)
-        for endpoint in discover_web_endpoints(result)
-    ]
-    web_findings = detect_web_findings(http_evidence)
+    web_endpoints = discover_web_endpoints(result)
+    http_evidence = [http_client.assess(endpoint.target, endpoint.port, endpoint.scheme) for endpoint in web_endpoints]
+    probe_planner = HttpProbePlanner(ProbePlannerConfig(
+        connection_timeout=http_connection_timeout, read_timeout=http_read_timeout,
+        max_probes=http_probe_max_requests, max_response_bytes=http_probe_max_response_bytes,
+        user_agent=http_user_agent, allow_untrusted_tls=allow_untrusted_tls,
+    ))
+    endpoint_probes = []
+    for endpoint, assessment in zip(web_endpoints, http_evidence):
+        if not assessment.available:
+            continue
+        try:
+            endpoint_probes.extend(probe_planner.assess(endpoint))
+        except Exception as exc:
+            LOGGER.warning("HTTP endpoint probe plan failed for %s:%s (%s)", endpoint.target, endpoint.port, exc.__class__.__name__)
+    web_findings = detect_web_findings(http_evidence, endpoint_probes)
     tls_client = TlsClient(TlsClientConfig(timeout=tls_timeout))
     tls_evidence = [
         tls_client.assess(endpoint) for endpoint in discover_tls_endpoints(result)
@@ -113,6 +127,7 @@ def discover_target(
     result["http_assessments"] = [
         assessment.to_dict() for assessment in http_evidence
     ]
+    result["http_endpoint_probes"] = [probe.to_dict() for probe in endpoint_probes]
     result["tls_assessments"] = [
         assessment.to_dict() for assessment in tls_evidence
     ]

@@ -5,9 +5,9 @@ Milestone 7 preserves all assessment and correlation capabilities and adds a
 pure presentation layer for HTML, Markdown, and CSV reports. It contains no
 exploitation, injection, brute force, CVE lookup, database storage, or GUI.
 
-Detection Matrix v2.0 development currently implements 70 of 120 frozen rules:
-all 47 v1.5 rules, 13 safe network checks in V2-A, and 10 HTTP policy,
-cookie, CSP, and method-capability rules in V2-B1.
+Detection Matrix v2.0 development currently implements 80 of 120 frozen rules:
+all 47 v1.5 rules, 13 safe network checks in V2-A, 10 HTTP policy/cookie/CSP
+rules in V2-B1, and 10 bounded endpoint-exposure rules in V2-B2.
 See `docs/detection-matrix-v2.0.md` for
 the complete traceability matrix. These rules are not all exploitable
 vulnerabilities; many are informational observations or security indicators.

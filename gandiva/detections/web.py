@@ -6,6 +6,7 @@ from typing import Any, Final, Mapping, Sequence
 
 from gandiva.models.finding import Finding
 from gandiva.models.http import HttpResponseEvidence, WebEndpoint
+from gandiva.models.http_probe import EndpointProbeEvidence
 CORS_TEST_ORIGIN = "https://gandiva.invalid"
 
 LOGGER = logging.getLogger(__name__)
@@ -67,6 +68,7 @@ def discover_web_endpoints(scan_result: Mapping[str, Any]) -> list[WebEndpoint]:
 
 def detect_web_findings(
     assessments: Sequence[HttpResponseEvidence],
+    endpoint_probes: Sequence[EndpointProbeEvidence] = (),
 ) -> list[dict[str, Any]]:
     """Generate serialisable web findings from collected HTTP evidence."""
     findings: list[Finding] = []
@@ -87,6 +89,8 @@ def detect_web_findings(
             findings.append(_directory_listing_finding(assessment))
         findings.extend(_extended_web_findings(assessment))
         findings.extend(_v2_b1_findings(assessment))
+
+    findings.extend(_endpoint_probe_findings(endpoint_probes))
 
     LOGGER.info("Generated %d web findings", len(findings))
     return [finding.to_dict() for finding in findings]
@@ -437,6 +441,75 @@ def _method_finding(assessment: HttpResponseEvidence, finding_id: str, method: s
         severity="medium", confidence="medium", evidence=f"OPTIONS Allow included {method}; no {method} request was sent.",
         recommendation=f"Disable HTTP {method} where unnecessary and require explicit authorisation where it is operationally required.",
     )
+
+
+_PROBE_RULES: Final[Mapping[str, tuple[str, str, str, str]]] = {
+    "diagnostic": ("GDV-WEB-023", "Sensitive diagnostic endpoint exposed", "A diagnostic or debug endpoint exposed recognizable runtime or configuration information.", "Restrict diagnostic endpoints to authorised management networks or disable them in production."),
+    "api_docs": ("GDV-WEB-024", "API documentation interface exposed", "An exposed API documentation or developer interface was identified; this is not automatically exploitable.", "Confirm that public API documentation is intended and restrict developer interfaces where appropriate."),
+    "actuator": ("GDV-WEB-025", "Spring Boot Actuator endpoint exposed", "A Spring Boot Actuator endpoint was confidently identified from its structured response.", "Expose only required Actuator endpoints and require appropriate authentication and network restrictions."),
+    "metrics": ("GDV-WEB-026", "Monitoring or metrics endpoint exposed", "A monitoring endpoint returned a recognized metrics exposition format.", "Restrict metrics endpoints where they disclose internal application or runtime information."),
+    "health": ("GDV-WEB-027", "Sensitive health or status endpoint exposed", "A health endpoint disclosed detailed dependency, component, build, or topology metadata beyond a simple status.", "Limit health responses to minimal status externally and restrict detailed operational health data."),
+    "source_control": ("GDV-WEB-028", "Source-control metadata exposed", "Recognizable source-control metadata was returned by a fixed, bounded request.", "Block access to source-control metadata and remove repository administration files from deployed web roots."),
+    "environment": ("GDV-WEB-029", "Environment file exposure indicator", "Multiple environment-style configuration assignments were observed; all values were discarded immediately.", "Remove environment files from the web root, deny direct access, and rotate potentially exposed secrets."),
+    "artifact": ("GDV-WEB-030", "Backup, configuration, or database artifact exposure indicator", "A fixed candidate path returned a recognizable archive, configuration-backup, or database-dump signature.", "Remove sensitive artifacts from web-accessible locations and explicitly deny access to backup and dump extensions."),
+    "robots": ("GDV-WEB-031", "robots.txt security-relevant disclosure", "robots.txt disclosed paths matching conservative administrative or sensitive path categories.", "Avoid advertising sensitive operational paths in robots.txt and enforce access control independently of crawler directives."),
+    "sitemap": ("GDV-WEB-032", "sitemap.xml discovery", "A valid sitemap structure was observed as informational reconnaissance evidence.", "Review sitemap contents to ensure only intended public URLs are disclosed."),
+}
+
+
+def _endpoint_probe_findings(probes: Sequence[EndpointProbeEvidence]) -> list[Finding]:
+    """Create one strongest finding per target, port, and endpoint rule."""
+    selected: dict[tuple[str, int, str], EndpointProbeEvidence] = {}
+    rank = {"informational": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
+    for probe in probes:
+        if not isinstance(probe, EndpointProbeEvidence) or not probe.signature:
+            continue
+        rule = _PROBE_RULES.get(probe.exposure_category)
+        if rule is None:
+            continue
+        key = (probe.target, probe.port, rule[0])
+        previous = selected.get(key)
+        if previous is None or rank.get(probe.severity_hint, -1) > rank.get(previous.severity_hint, -1):
+            selected[key] = probe
+    findings: list[Finding] = []
+    for probe in selected.values():
+        finding_id, title, description, recommendation = _PROBE_RULES[probe.exposure_category]
+        metadata = probe.metadata if isinstance(probe.metadata, Mapping) else {}
+        safe_details = _safe_probe_details(probe.exposure_category, metadata)
+        evidence = f"Path {probe.path} returned HTTP {probe.status_code}; signature: {probe.signature}."
+        if safe_details:
+            evidence += f" {safe_details}"
+        if probe.truncated:
+            evidence += " Inspection stopped at the configured byte limit."
+        findings.append(Finding(
+            finding_id=finding_id, title=title, description=description,
+            target=probe.target, port=probe.port, protocol="tcp",
+            severity=probe.severity_hint or "medium", confidence="high",
+            source="http-endpoint-probe", evidence=evidence,
+            recommendation=recommendation,
+        ))
+    return findings
+
+
+def _safe_probe_details(category: str, metadata: Mapping[str, Any]) -> str:
+    """Format only allowlisted, non-secret endpoint metadata."""
+    if category == "robots":
+        paths = metadata.get("disclosed_paths", [])
+        if isinstance(paths, list):
+            return "Disclosed paths (bounded): " + ", ".join(str(path)[:160] for path in paths[:5]) + "."
+    if category == "sitemap":
+        return f"Bounded URL count: {metadata.get('url_count', 0)}."
+    if category == "environment":
+        return f"Environment assignment markers: {metadata.get('assignment_count', 0)}; values redacted."
+    if category == "artifact":
+        return f"Artifact category: {metadata.get('artifact_category', 'unknown')}."
+    if category == "actuator":
+        return f"Endpoint type: {metadata.get('endpoint_type', 'unknown')}."
+    if category == "health":
+        names = metadata.get("indicator_names", [])
+        if isinstance(names, list):
+            return "Safe indicator names: " + ", ".join(str(name) for name in names[:6]) + "."
+    return ""
 
 
 def _finding(
