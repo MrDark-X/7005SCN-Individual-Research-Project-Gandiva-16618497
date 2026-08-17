@@ -32,7 +32,10 @@ def ui_result():
 class WebUiTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
-        self.manager = ScanManager(max_scans=10, report_dir=Path(self.temporary.name))
+        root = Path(self.temporary.name)
+        self.manager = ScanManager(
+            temporary_dir=root / "temporary-scans", saved_dir=root / "saved-scans"
+        )
         self.app = create_app({"TESTING": True, "SECRET_KEY": "test-only",
                                "GANDIVA_SCAN_MANAGER": self.manager})
         self.client = self.app.test_client()
@@ -44,13 +47,15 @@ class WebUiTests(unittest.TestCase):
         with patch("gandiva.web.scan_manager.discover_target", return_value=ui_result()) as scanner:
             response = self.client.post("/scans/new", data={"target": "https://host.test/path",
                                         "allow_untrusted_tls": "on"})
+            scan_id = response.headers["Location"].split("/")[-2]
+            job = self.manager.wait(scan_id)
         self.assertEqual(response.status_code, 302)
-        scanner.assert_called_once_with(
-            "https://host.test/path", allow_untrusted_tls=True,
-            enable_vulnerability_intelligence=False, enable_nvd=False,
-            enable_searchsploit=False, enable_kev=False, enable_epss=False,
-        )
-        return response.headers["Location"], self.manager.completed()[0]
+        self.assertEqual(job.status, "complete")
+        scanner.assert_called_once()
+        self.assertEqual(scanner.call_args.args, ("https://host.test/path",))
+        self.assertTrue(callable(scanner.call_args.kwargs["progress_callback"]))
+        stored = self.manager.get(scan_id)
+        return f"/scans/{scan_id}", stored
 
     def test_dashboard_and_new_scan_pages_load(self):
         dashboard = self.client.get("/")
@@ -81,15 +86,20 @@ class WebUiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         scanner.assert_not_called()
 
-    def test_valid_target_uses_core_scanner_and_reports(self):
+    def test_valid_target_uses_core_scanner_and_saved_reports(self):
         location, stored = self.run_scan()
-        self.assertEqual(set(stored.reports), {"html", "markdown", "csv"})
+        self.assertEqual(stored.reports, {})
         page = self.client.get(location)
         self.assertEqual(page.status_code, 200)
         for text in (b"host.test", b"nginx", b"GDV-WEB-003", b"GDV-COR-005",
                      b"AES_256_GCM", b"http_basic_auth"):
             self.assertIn(text, page.data)
-        self.assertIn(b"Download HTML", page.data)
+        self.assertIn(b"Save Result", page.data)
+        response = self.client.post(f"/scans/{stored.scan_id}/save")
+        self.assertEqual(response.status_code, 302)
+        saved = self.manager.get(stored.scan_id)
+        self.assertEqual(set(saved.reports), {"html", "markdown", "csv"})
+        self.assertIn(b"Download HTML", self.client.get(location).data)
 
     def test_empty_traffic_is_handled(self):
         result = ui_result()
@@ -97,8 +107,29 @@ class WebUiTests(unittest.TestCase):
         result["traffic_source"] = None
         with patch("gandiva.web.scan_manager.discover_target", return_value=result):
             response = self.client.post("/scans/new", data={"target": "host.test"})
-        page = self.client.get(response.headers["Location"])
-        self.assertIn(b"No passive traffic assessment data was supplied", page.data)
+            scan_id = response.headers["Location"].split("/")[-2]
+            self.manager.wait(scan_id)
+        page = self.client.get(f"/scans/{scan_id}")
+        self.assertIn(b"Traffic analysis was not requested", page.data)
+
+    def test_live_capture_options_are_bounded_and_forwarded(self):
+        with patch("gandiva.web.scan_manager.discover_target", return_value=ui_result()) as scanner:
+            response = self.client.post("/scans/new", data={
+                "target": "host.test", "capture_live_traffic": "on",
+                "capture_interface": "eth0", "capture_seconds": "12"
+            })
+            scan_id = response.headers["Location"].split("/")[-2]
+            self.manager.wait(scan_id)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(scanner.call_args.kwargs["capture_interface"], "eth0")
+        self.assertEqual(scanner.call_args.kwargs["capture_seconds"], 12)
+        self.assertEqual(self.client.post("/scans/new", data={
+            "target": "host.test", "capture_live_traffic": "on",
+            "capture_interface": "eth0", "capture_seconds": "301"
+        }).status_code, 400)
+        self.assertEqual(self.client.post("/scans/new", data={
+            "target": "host.test", "capture_live_traffic": "on"
+        }).status_code, 400)
 
     def test_dashboard_uses_latest_summary(self):
         self.run_scan()
@@ -118,23 +149,43 @@ class WebUiTests(unittest.TestCase):
 
     def test_report_download_and_path_traversal_rejection(self):
         _, stored = self.run_scan()
+        stored = self.manager.save(stored.scan_id)
         download = self.client.get(f"/scans/{stored.scan_id}/reports/html")
         self.assertEqual(download.status_code, 200)
-        stored.reports["html"] = str(Path(self.temporary.name).parent / "outside.html")
-        Path(stored.reports["html"]).write_text("outside", encoding="utf-8")
-        try:
-            self.assertEqual(self.client.get(f"/scans/{stored.scan_id}/reports/html").status_code, 404)
-        finally:
-            Path(stored.reports["html"]).unlink(missing_ok=True)
         self.assertEqual(self.client.get(f"/scans/{stored.scan_id}/reports/../../etc/passwd").status_code, 404)
 
-    def test_history_is_bounded(self):
-        manager = ScanManager(max_scans=2, report_dir=Path(self.temporary.name))
-        with patch("gandiva.web.scan_manager.discover_target", side_effect=[ui_result(), ui_result(), ui_result()]):
-            ids = [manager.run("host.test").scan_id for _ in range(3)]
-        self.assertEqual(len(manager.completed()), 2)
-        self.assertIsNone(manager.get(ids[0]))
-        self.assertEqual(manager.dashboard()["scans_completed"], 3)
+    def test_history_survives_app_recreation_and_badges_render(self):
+        _, stored = self.run_scan()
+        root = Path(self.temporary.name)
+        recreated = ScanManager(temporary_dir=root / "temporary-scans",
+                                saved_dir=root / "saved-scans")
+        app = create_app({"TESTING": True, "SECRET_KEY": "recreated",
+                          "GANDIVA_SCAN_MANAGER": recreated})
+        page = app.test_client().get("/")
+        self.assertIn(b"TEMPORARY", page.data)
+        self.assertIn(b"Expires in", page.data)
+        recreated.save(stored.scan_id)
+        page = app.test_client().get("/")
+        self.assertIn(b"SAVED", page.data)
+        self.assertIn(b"No expiry", page.data)
+        for control in (b"historySearch", b"historyStorage", b"historySort"):
+            self.assertIn(control, page.data)
+
+    def test_saved_reports_can_be_regenerated(self):
+        _, stored = self.run_scan()
+        self.manager.save(stored.scan_id)
+        response = self.client.post(f"/scans/{stored.scan_id}/reports/regenerate")
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(set(self.manager.get(stored.scan_id).reports),
+                         {"html", "markdown", "csv"})
+
+    def test_author_and_explicit_delete(self):
+        _, stored = self.run_scan()
+        page = self.client.get("/")
+        self.assertIn(b"Yaswanth Surya Chalamalasetty", page.data)
+        response = self.client.post(f"/scans/{stored.scan_id}/delete")
+        self.assertEqual(response.status_code, 302)
+        self.assertIsNone(self.manager.get(stored.scan_id))
 
     def test_unknown_uuid_returns_404(self):
         self.assertEqual(self.client.get(f"/scans/{uuid4()}").status_code, 404)

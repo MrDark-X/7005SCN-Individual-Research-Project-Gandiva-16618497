@@ -11,13 +11,14 @@
   <div class="d-flex min-vh-100">
     <aside class="sidebar p-3">
       <a class="brand text-decoration-none" href="{{ url_for('web.dashboard') }}">Project Gandiva</a>
+      <div class="author-credit mt-2">Developed by<br><span>{{ config.GANDIVA_AUTHOR }}</span></div>
       <div class="matrix-label mt-2">Detection Matrix v{{ config.GANDIVA_MATRIX_VERSION }}<br><span>{{ config.GANDIVA_RULE_COUNT }} Rules</span></div>
       <nav class="nav flex-column mt-4 gap-2">
         <a class="nav-link" href="{{ url_for('web.dashboard') }}">Dashboard</a>
         <a class="nav-link" href="{{ url_for('web.new_scan') }}">New Scan</a>
       </nav>
       <div class="history-note mt-auto">
-        <p>History is process-local in Web UI v1.</p>
+        <p>Unsaved assessments expire after 24 hours. Saved assessments persist.</p>
         <p class="mb-0">Development/demo: all-interface listener with no authentication. Trusted networks only.</p>
       </div>
     </aside>
@@ -30,6 +31,7 @@
         {% for category, message in messages %}<div class="alert alert-{{ category }}">{{ message }}</div>{% endfor %}
       {% endwith %}
       {% block content %}{% endblock %}
+      <footer class="app-footer mt-5 pt-3">Project Gandiva 2.1 · Developed by {{ config.GANDIVA_AUTHOR }} · Detection Matrix v{{ config.GANDIVA_MATRIX_VERSION }}</footer>
     </main>
   </div>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>

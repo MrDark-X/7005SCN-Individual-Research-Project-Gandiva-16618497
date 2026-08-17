@@ -10,6 +10,7 @@ from typing import Any, Callable, Mapping, Sequence
 from gandiva.reporting.csv_report import render_csv
 from gandiva.reporting.html_report import render_html
 from gandiva.reporting.markdown_report import render_markdown
+from gandiva.models.traffic_status import build_traffic_status
 from gandiva.utils.redaction import redact_sensitive, redact_text
 
 LOGGER = logging.getLogger(__name__)
@@ -108,5 +109,9 @@ def _normalise(result: dict[str, Any]) -> dict[str, Any]:
         result[key] = [item for item in value if isinstance(item, Mapping)] if isinstance(value, list) else []
     summary = result.get("summary")
     result["summary"] = dict(summary) if isinstance(summary, Mapping) else {}
+    result["traffic_status"] = build_traffic_status(
+        result.get("traffic_source"), result["traffic_assessments"],
+        result["findings"], result["correlations"],
+    ).to_dict()
     result["report_generated_at"] = datetime.now(timezone.utc).isoformat()
     return result

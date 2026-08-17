@@ -4,6 +4,7 @@ from html import escape
 from pathlib import Path
 from typing import Any, Mapping
 
+from gandiva import AUTHOR, DETECTION_MATRIX_VERSION, PROJECT_VERSION
 from gandiva.reporting.common import SEVERITY_ORDER, integer, ordered_findings, recommendations, records, severity_counts, text
 from gandiva.utils.redaction import redact_sensitive
 
@@ -29,9 +30,11 @@ def render_html(result: Mapping[str, Any]) -> str:
     body = "".join((
         _cover(result, target),
         _section("Executive Summary", f"<p>{escape(narrative)}</p>"),
-        _scope(result, target), _exposure(result), _severity(result), _services(result),
+        _scope(result, target), _exposure(result), _providers(result), _severity(result), _services(result),
         _findings(findings), _vulnerabilities(vulnerabilities), _correlations(correlations), _http(result),
         _tls(result), _traffic(result), _recommendations(result), _methodology(),
+        (f'<footer class="report-footer"><strong>Project Gandiva {escape(PROJECT_VERSION)}</strong><br>'
+         f'Developed by {escape(AUTHOR)}<br>Detection Matrix v{escape(DETECTION_MATRIX_VERSION)}</footer>'),
     ))
     return template.replace("{{CSS}}", css).replace("{{TITLE}}", f"Gandiva report — {target}").replace("{{BODY}}", body)
 
@@ -40,6 +43,10 @@ def _cover(result: Mapping[str, Any], target: str) -> str:
     return ("<header class=\"cover\"><p class=\"eyebrow\">Project Gandiva</p>"
             "<h1>Integrated Vulnerability Assessment Report</h1>"
             f"<dl><dt>Target</dt><dd>{target}</dd><dt>Scan timestamp</dt><dd>{_e(result.get('scanned_at') or 'Unavailable')}</dd>"
+            f"<dt>Assessment UUID</dt><dd>{_e(result.get('assessment_uuid') or 'Unavailable')}</dd>"
+            f"<dt>Started</dt><dd>{_e(result.get('started_at') or result.get('scanned_at') or 'Unavailable')}</dd>"
+            f"<dt>Completed</dt><dd>{_e(result.get('completed_at') or 'Unavailable')}</dd>"
+            f"<dt>Elapsed</dt><dd>{_e(result.get('elapsed_seconds') if result.get('elapsed_seconds') is not None else 'Unknown')} seconds</dd>"
             f"<dt>Report generated</dt><dd>{_e(result.get('report_generated_at'))}</dd>"
             f"<dt>Detection matrix</dt><dd>v{_e(result.get('detection_matrix_version') or '1.5')}</dd></dl></header>")
 
@@ -47,13 +54,12 @@ def _cover(result: Mapping[str, Any], target: str) -> str:
 def _scope(result: Mapping[str, Any], target: str) -> str:
     hosts = records(result, "hosts")
     statuses = ", ".join(filter(None, (text(item.get("host_status")) for item in hosts))) or "Unavailable"
-    traffic_source = result.get("traffic_source")
-    source = "Not requested"
-    if isinstance(traffic_source, Mapping):
-        source = text(traffic_source.get("source_file") or traffic_source.get("capture_file") or traffic_source.get("mode")) or "Requested"
+    traffic = result.get("traffic_status", {})
+    source = text(traffic.get("traffic_source")) if isinstance(traffic, Mapping) else "None"
+    status = text(traffic.get("status_label")) if isinstance(traffic, Mapping) else "Not requested"
     rows = [("Target", target), ("Host status", statuses), ("Services discovered", str(len(records(result, "services")))),
             ("HTTP assessment", _ran(result, "http_assessments")), ("TLS assessment", _ran(result, "tls_assessments")),
-            ("Traffic analysis", _ran(result, "traffic_assessments")), ("Traffic source", source)]
+            ("Traffic analysis", status or "Not requested"), ("Traffic source", source or "None")]
     return _section("Assessment Scope", "<dl class=\"scope\">" + "".join(f"<dt>{_e(k)}</dt><dd>{_e(v)}</dd>" for k, v in rows) + "</dl>")
 
 
@@ -63,6 +69,25 @@ def _exposure(result: Mapping[str, Any]) -> str:
     return _section("Exposure Context", "<dl class=\"scope\">" + "".join(
         f"<dt>{_e(key)}</dt><dd>{_e(value)}</dd>" for key, value in rows) + "</dl>"
         "<p>Address scope describes routing context; it does not prove Internet exposure.</p>")
+
+
+def _providers(result: Mapping[str, Any]) -> str:
+    statuses = result.get("intelligence_status", {})
+    statuses = statuses if isinstance(statuses, Mapping) else {}
+    rows = []
+    for key, label in (("nvd", "NVD"), ("cisa_kev", "CISA KEV"),
+                       ("searchsploit", "SearchSploit"), ("epss", "EPSS")):
+        item = statuses.get(key, {})
+        state = text(item.get("status")) if isinstance(item, Mapping) else "unknown"
+        display = {
+            "available": "Queried / available" if key == "nvd" else "Available",
+            "disabled": "Disabled", "not_assessed": "Not queried",
+            "unavailable": "Unavailable", "error": "Unavailable",
+            "rate_limited": "Unavailable (rate limited)",
+        }.get(state, state.replace("_", " ").title() or "Unknown")
+        rows.append((label, display))
+    return _section("Vulnerability Intelligence Providers", "<dl class=\"scope\">" + "".join(
+        f"<dt>{_e(key)}</dt><dd>{_e(value)}</dd>" for key, value in rows) + "</dl>")
 
 
 def _severity(result: Mapping[str, Any]) -> str:
@@ -176,7 +201,23 @@ def _traffic(result: Mapping[str, Any]) -> str:
              item.get("src_ip"), item.get("src_port"), item.get("dst_ip"), item.get("dst_port"),
              item.get("evidence_type"), item.get("tls_version"), item.get("username_present"), item.get("password_present")]
             for item in records(result, "traffic_assessments")]
-    content = _table(["Source", "Protocol", "Source IP", "Source Port", "Destination IP", "Destination Port", "Evidence Type", "TLS Version", "Username Present", "Password Present"], rows)
+    status = result.get("traffic_status", {})
+    def val(key: str, fallback: str = "Unknown") -> Any:
+        value = status.get(key) if isinstance(status, Mapping) else None
+        return fallback if value is None or value == "" else value
+    duration = val("capture_duration_seconds", "Not applicable")
+    if isinstance(duration, (int, float)): duration = f"{duration:.1f} s"
+    protocols = val("observed_protocols", [])
+    protocols = _join(protocols) if protocols else "None observed"
+    summary = "<dl class=\"scope\">" + "".join(f"<dt>{_e(k)}</dt><dd>{_e(v)}</dd>" for k, v in [
+        ("Status", val("status_label", "Not requested")), ("Source", val("traffic_source", "None")),
+        ("Interface", val("capture_interface", "Not applicable")), ("Capture Duration", duration),
+        ("Packets Captured", val("packets_captured")), ("Packets Analyzed", val("packets_analyzed")),
+        ("Observed Protocols", protocols), ("Traffic Findings", val("traffic_finding_count", "0")),
+        ("Traffic Correlations", val("traffic_correlation_count", "0")), ("Result", val("result")),
+    ]) + "</dl>"
+    detail = _table(["Source", "Protocol", "Source IP", "Source Port", "Destination IP", "Destination Port", "Evidence Type", "TLS Version", "Username Present", "Password Present"], rows) if rows else ""
+    content = summary + detail
     return _section("Passive Traffic Assessment", content)
 
 

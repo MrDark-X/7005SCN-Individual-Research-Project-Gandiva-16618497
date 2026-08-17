@@ -2,6 +2,7 @@
 
 from typing import Any, Mapping
 
+from gandiva import AUTHOR, DETECTION_MATRIX_VERSION, PROJECT_VERSION
 from gandiva.reporting.common import SEVERITY_ORDER, integer, ordered_findings, recommendations, records, severity_counts, text
 from gandiva.utils.redaction import redact_sensitive
 
@@ -13,8 +14,13 @@ def render_markdown(result: Mapping[str, Any]) -> str:
     total_f = _count(result, "total_findings", len(findings))
     total_c = _count(result, "total_correlations", len(correlations))
     total_v = _count(result, "total_vulnerabilities", len(vulnerabilities))
-    lines = ["# Project Gandiva", "", "## Integrated Vulnerability Assessment Report", "",
+    lines = ["# Project Gandiva", "", f"Developed by {AUTHOR}", "",
+             "## Integrated Vulnerability Assessment Report", "",
              f"- Target: {_md(result.get('scan_target') or result.get('input_target') or 'Unknown')}",
+             f"- Assessment UUID: {_md(result.get('assessment_uuid') or 'Unavailable')}",
+             f"- Started: {_md(result.get('started_at') or result.get('scanned_at') or 'Unavailable')}",
+             f"- Completed: {_md(result.get('completed_at') or 'Unavailable')}",
+             f"- Elapsed: {_md(result.get('elapsed_seconds') if result.get('elapsed_seconds') is not None else 'Unknown')} seconds",
              f"- Scan timestamp: {_md(result.get('scanned_at') or 'Unavailable')}",
              f"- Report generation timestamp: {_md(result.get('report_generated_at'))}", "",
              "## Executive Summary", "",
@@ -22,10 +28,13 @@ def render_markdown(result: Mapping[str, Any]) -> str:
              "## Assessment Scope", "", f"- Services discovered: {len(records(result, 'services'))}",
              f"- HTTP assessment ran: {'Yes' if records(result, 'http_assessments') else 'No'}",
              f"- TLS assessment ran: {'Yes' if records(result, 'tls_assessments') else 'No'}",
-             f"- Traffic analysis ran: {'Yes' if records(result, 'traffic_assessments') else 'No'}", "",
+             f"- Traffic analysis: {_md((result.get('traffic_status') or {}).get('status_label') or 'Not requested')}",
+             f"- Traffic source: {_md((result.get('traffic_status') or {}).get('traffic_source') or 'None')}", "",
              "## Exposure Context", "", f"- Target scope: {_md(result.get('target_scope') or 'unknown')}",
              f"- Internet exposure: {_md(result.get('internet_exposure') or 'unknown')}",
              "- Address scope does not prove Internet exposure.", "",
+             "## Vulnerability Intelligence Providers", "",
+             *_provider_lines(result), "",
              "## Severity Breakdown", "", "| Severity | Count |", "|---|---:|"]
     counts = severity_counts(result)
     lines.extend(f"| {level.title()} | {counts[level]} |" for level in SEVERITY_ORDER)
@@ -87,7 +96,8 @@ def render_markdown(result: Mapping[str, Any]) -> str:
                   "Gandiva combines active service discovery, HTTP/TLS assessment, passive traffic analysis, and evidence correlation.", "",
                   "- Results represent the observed assessment state.", "- Version detection does not by itself prove vulnerability.",
                   "- Passive findings depend on captured traffic.", "- Correlation reduces manual interpretation but does not eliminate false positives.",
-                  "- No exploitation was performed.", ""])
+                  "- No exploitation was performed.", "", "---", "",
+                  f"Project Gandiva {PROJECT_VERSION} · Developed by {AUTHOR} · Detection Matrix v{DETECTION_MATRIX_VERSION}", ""])
     return "\n".join(lines)
 
 
@@ -97,12 +107,57 @@ def _assessment_tables(result: Mapping[str, Any]) -> list[str]:
     lines.extend(_row([i.get("hostname") or i.get("target"), i.get("port"), i.get("certificate_trusted"), i.get("hostname_matches"), i.get("negotiated_tls_version"), i.get("negotiated_cipher"), i.get("certificate_not_after")]) for i in tls)
     if not tls:
         lines.append("| No TLS data recorded |  |  |  |  |  |  |")
-    lines.extend(["", "## Passive Traffic Assessment", "", "| Protocol | Source | Destination | Evidence Type | TLS Version |", "|---|---|---|---|---|"])
+    lines.extend(["", "## Passive Traffic Assessment", ""])
+    status = result.get("traffic_status", {})
+    def value(key: str, fallback: Any = "Unknown") -> Any:
+        item = status.get(key) if isinstance(status, Mapping) else None
+        return fallback if item is None or item == "" else item
+    duration = value("capture_duration_seconds", "Not applicable")
+    duration = f"{duration:.1f} s" if isinstance(duration, (int, float)) else duration
+    protocols = _join(value("observed_protocols", [])) or "None observed"
+    lines.extend([
+        f"- Status: {_md(value('status_label', 'Not requested'))}",
+        f"- Source: {_md(value('traffic_source', 'None'))}",
+        f"- Interface: {_md(value('capture_interface', 'Not applicable'))}",
+        f"- Capture duration: {_md(duration)}", f"- Packets captured: {_md(value('packets_captured'))}",
+        f"- Packets analyzed: {_md(value('packets_analyzed'))}", f"- Observed protocols: {_md(protocols)}",
+        f"- Traffic findings: {_md(value('traffic_finding_count', 0))}",
+        f"- Traffic correlations: {_md(value('traffic_correlation_count', 0))}",
+        f"- Result: {_md(value('result'))}", "",
+        "| Protocol | Source | Destination | Evidence Type | TLS Version |", "|---|---|---|---|---|",
+    ])
     traffic = records(result, "traffic_assessments")
     lines.extend(_row([i.get("application_protocol") or i.get("transport_protocol"), f"{text(i.get('src_ip'))}:{text(i.get('src_port'))}", f"{text(i.get('dst_ip'))}:{text(i.get('dst_port'))}", i.get("evidence_type"), i.get("tls_version")]) for i in traffic)
     if not traffic:
-        lines.append("| No traffic data recorded |  |  |  |  |")
+        lines.append("| No packet evidence retained |  |  |  |  |")
+    traffic_findings = [item for item in records(result, "findings")
+                        if str(item.get("finding_id", "")).startswith("GDV-TRF-")]
+    traffic_correlations = [item for item in records(result, "correlations")
+                            if any(str(value).lower() in {"tshark", "traffic"}
+                                   for value in item.get("sources", []) if value is not None)]
+    lines.extend(["", "### Traffic Findings and Correlations", "", "| Type | ID | Title | Severity |", "|---|---|---|---|"])
+    lines.extend(_row(["Traffic finding", item.get("finding_id"), item.get("title"), item.get("severity")]) for item in traffic_findings)
+    lines.extend(_row(["Traffic correlation", item.get("correlation_id"), item.get("title"), item.get("severity")]) for item in traffic_correlations)
+    if not traffic_findings and not traffic_correlations:
+        lines.append("| No passive security findings were produced |  |  |  |")
     lines.append("")
+    return lines
+
+
+def _provider_lines(result: Mapping[str, Any]) -> list[str]:
+    statuses = result.get("intelligence_status", {})
+    statuses = statuses if isinstance(statuses, Mapping) else {}
+    lines = []
+    for key, label in (("nvd", "NVD"), ("cisa_kev", "CISA KEV"),
+                       ("searchsploit", "SearchSploit"), ("epss", "EPSS")):
+        item = statuses.get(key, {})
+        state = text(item.get("status")) if isinstance(item, Mapping) else "unknown"
+        display = {"available": "Queried / available" if key == "nvd" else "Available",
+                   "disabled": "Disabled", "not_assessed": "Not queried",
+                   "unavailable": "Unavailable", "error": "Unavailable",
+                   "rate_limited": "Unavailable (rate limited)"}.get(
+                       state, state.replace("_", " ").title() or "Unknown")
+        lines.append(f"- {label}: {_md(display)}")
     return lines
 
 

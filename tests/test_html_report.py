@@ -28,7 +28,8 @@ class HtmlReportTests(unittest.TestCase):
         output = self.render(result)
         self.assertIn("No detection findings were recorded", output)
         self.assertIn("No correlations were produced", output)
-        self.assertIn("No data was recorded", output)
+        self.assertIn("No passive security findings identified", output)
+        self.assertNotIn("No data was recorded", output)
 
     def test_severity_ordering(self):
         output = self.render()
@@ -54,6 +55,21 @@ class HtmlReportTests(unittest.TestCase):
         output = self.render(result)
         self.assertNotIn(payload, output)
         self.assertIn("&lt;script&gt;", output)
+
+    def test_report_contains_canonical_author_attribution(self):
+        from gandiva import AUTHOR
+        output = self.render()
+        self.assertIn(f"Developed by {AUTHOR}", output)
+
+    def test_traffic_capture_summary_and_related_evidence(self):
+        result = sample_result()
+        result["findings"].append({"finding_id": "GDV-TRF-001", "title": "HTTP observed",
+                                   "severity": "informational", "source": "tshark"})
+        result["correlations"].append({"correlation_id": "GDV-COR-001", "title": "Traffic aligned",
+                                       "severity": "high", "sources": ["nmap", "tshark"]})
+        output = self.render(result)
+        for expected in ("12.5", "Packets Captured", "http", "GDV-TRF-001", "GDV-COR-001"):
+            self.assertIn(expected, output)
 
 
 if __name__ == "__main__":

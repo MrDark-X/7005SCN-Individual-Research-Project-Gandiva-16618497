@@ -17,6 +17,10 @@ class MarkdownReportTests(unittest.TestCase):
             self.assertIn(heading, output)
         self.assertIn("nginx", output)
         self.assertNotIn("password-secret", output)
+        from gandiva import AUTHOR
+        self.assertIn(f"Developed by {AUTHOR}", output)
+        self.assertIn("Capture duration: 12.5 s", output)
+        self.assertIn("Packets captured: 1", output)
 
 
 if __name__ == "__main__":

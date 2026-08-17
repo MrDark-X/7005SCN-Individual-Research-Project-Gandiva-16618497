@@ -1,6 +1,7 @@
 # Project Gandiva — Detection Matrix v2.1
 
 Project Gandiva is an independent Python vulnerability-assessment prototype.
+It was developed by **Yaswanth Surya Chalamalasetty**.
 The current release combines the assessment and correlation engines with
 HTML, Markdown, and CSV reporting plus the lightweight Flask Web UI v1. It
 contains no exploitation, injection, brute force, database
@@ -38,9 +39,54 @@ key/signature metadata on Python 3.12.
 
 Only scan systems for which you have explicit authorisation.
 
+## Linux installation
+
+Project Gandiva is primarily designed and validated on Ubuntu Linux. Ubuntu
+24.04 LTS is the recommended deployment platform.
+
+On a supported Debian/Ubuntu/Kali/Parrot or Fedora/Rocky/AlmaLinux system,
+install the production-style private runtime from the repository root:
+
+```bash
+sudo ./install.sh
+```
+
+On an interactive first install, the installer offers an optional hidden NVD
+API-key prompt with confirmation. Declining or running non-interactively does
+not block installation; configure it later with `sudo gandiva config set
+nvd-api-key`. Existing non-empty keys are preserved without prompting.
+On Ubuntu, the installer integrates metadata-only SearchSploit from the
+official Exploit-DB GitLab repository under `/opt/exploitdb` when available.
+Gandiva never executes exploit code or payloads.
+SearchSploit health is validated with its supported `-h` interface and an
+expected output signature; executable presence alone is not reported as a
+healthy provider. CVE enrichment uses bounded JSON metadata lookup only.
+
+After installation no environment activation or `python -m` command is needed:
+
+```bash
+gandiva --help
+gandiva 10.15.20.23 --verbose
+gandiva scan 10.15.20.23 --report-format all
+gandiva doctor
+gandiva web
+gandiva info
+gandiva status
+gandiva providers
+gandiva self-test
+```
+
+The Web UI can also be managed using `systemctl start|stop|restart|status
+gandiva`. Application dependencies live only under `/opt/gandiva/runtime`;
+configuration is preserved under `/etc/gandiva`, and results use
+`/var/lib/gandiva`. See [Linux installation](docs/linux-installation.md) for
+the dependency inventory, service security model, capture permissions, and
+uninstallation procedure. See [Management CLI](docs/gandiva-cli.md) for secure
+configuration, systemd commands, backup/restore, and clean reinstall validation.
+
 ## Usage
 
-Run from the project root:
+For source/development use, run from the project root:
 
 ```bash
 python -m gandiva.main example.com
@@ -183,10 +229,30 @@ untrusted-TLS evidence path, renders the unified result, and provides the HTML,
 Markdown, and CSV files produced by the existing reporting engine. It does not
 accept custom Nmap arguments or arbitrary PCAP filesystem paths.
 
-Scan history is process-local in Web UI v1 and is limited to the ten latest
-completed assessments. It is lost when the process exits. Persistent historical
-storage and asynchronous long-running jobs are future work; Web UI v1 has no
-database, authentication, scheduler, REST API, or multi-user functionality.
+An explicit **Capture live traffic** option is off by default. When enabled,
+Gandiva starts a bounded capture before Nmap, stops it after active assessment,
+analyses it through the existing passive engine, and deletes the PCAP whether
+analysis succeeds or fails. Missing capture permission is reported without
+failing the assessment. Retained history supports target search, date/target
+sorting, temporary/saved filtering, reopening, saving, deletion, and expiry
+countdowns. Saved assessments can regenerate reports on demand.
+
+New assessments run as serialized background jobs. The browser remains on a
+progress page whose green bar follows actual scanner-stage callbacks (target
+validation, Nmap, network, HTTP, fingerprinting, TLS, intelligence, traffic,
+correlation, report preparation, and finalization). Optional stages are removed
+from the denominator when disabled. Capture failure is shown as a non-fatal
+traffic state while the active assessment continues.
+
+Web UI v1.1 stores redacted unsaved assessments temporarily for 24 hours under
+`/var/lib/gandiva/temporary-scans`. Users can select **Save Result** to promote
+an assessment to `/var/lib/gandiva/saved-scans`, where it remains until explicit
+deletion. Both tiers survive browser closure, service restart, system reboot,
+and reinstall while `/var/lib/gandiva` is preserved. Expired temporary scans are
+removed opportunistically without browser events or a scheduler. Raw PCAP files
+are not retained by default. This is filesystem persistence, not database
+storage; Web UI v1.1 still has no database, authentication, scheduler, REST API,
+or multi-user functionality.
 
 Exact commands and the verified CLI and Web UI execution flows are documented
 in [`docs/web-ui-v1.md`](docs/web-ui-v1.md).

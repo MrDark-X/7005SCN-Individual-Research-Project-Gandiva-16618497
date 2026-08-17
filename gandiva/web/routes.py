@@ -3,12 +3,11 @@
 from pathlib import Path
 from typing import Any, Mapping
 
-from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, send_file, url_for
+from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, send_file, url_for
 
 from gandiva import DETECTION_MATRIX_VERSION
 from gandiva.core.target import InvalidTargetError
-from gandiva.integrations.nmap_parser import NmapParseError
-from gandiva.integrations.nmap_runner import NmapError
+from gandiva.models.traffic_status import build_traffic_status
 from gandiva.web.scan_manager import ScanManager
 from gandiva.utils.redaction import redact_sensitive
 
@@ -28,36 +27,78 @@ def manager() -> ScanManager:
 
 @web.get("/")
 def dashboard():
-    """Render process-local scan statistics and latest severity counts."""
-    return render_template("dashboard.html", stats=manager().dashboard(),
+    """Clean expired scans and render reconstructed filesystem history."""
+    manager().cleanup()
+    stats = manager().dashboard()
+    rows = [_scan_row(item) for item in stats["scans"]]
+    rows.extend(_job_row(item) for item in stats["jobs"])
+    return render_template("dashboard.html", stats=stats, scan_rows=rows,
                            matrix_version=DETECTION_MATRIX_VERSION, rule_count=120)
 
 
 @web.route("/scans/new", methods=["GET", "POST"])
 def new_scan():
-    """Validate and synchronously execute a new assessment."""
+    """Validate and enqueue a serialized background assessment."""
     if request.method == "GET":
+        manager().cleanup()
         return render_template("new_scan.html")
     target = request.form.get("target", "").strip()
     allow_untrusted = request.form.get("allow_untrusted_tls") == "on"
     intelligence = request.form.get("enable_vulnerability_intelligence") == "on"
+    capture_enabled = request.form.get("capture_live_traffic") == "on"
+    capture_interface = (request.form.get("capture_interface", "").strip() or None
+                         if capture_enabled else None)
+    if capture_enabled and capture_interface is None:
+        flash("Select a capture interface when live traffic capture is enabled.", "danger")
+        return render_template("new_scan.html", target=target), 400
     try:
-        stored = manager().run(
+        capture_seconds = int(request.form.get("capture_seconds", "30"))
+    except ValueError:
+        flash("Capture duration must be an integer from 1 to 300 seconds.", "danger")
+        return render_template("new_scan.html", target=target), 400
+    try:
+        job = manager().start(
             target, allow_untrusted_tls=allow_untrusted,
             enable_vulnerability_intelligence=intelligence,
             enable_nvd=request.form.get("enable_nvd") == "on",
             enable_searchsploit=request.form.get("enable_searchsploit") == "on",
             enable_kev=request.form.get("enable_kev") == "on",
             enable_epss=request.form.get("enable_epss") == "on",
+            capture_interface=capture_interface,
+            capture_seconds=capture_seconds,
         )
-    except InvalidTargetError as exc:
+    except (InvalidTargetError, ValueError) as exc:
         flash(str(exc), "danger")
         return render_template("new_scan.html", target=target), 400
-    except (NmapError, NmapParseError, PermissionError, OSError) as exc:
-        current_app.logger.warning("Assessment failed: %s", exc)
-        flash(str(exc), "danger")
-        return render_template("new_scan.html", target=target), 502
-    return redirect(url_for("web.scan_result", scan_id=stored.scan_id))
+    return redirect(url_for("web.scan_progress", scan_id=job.scan_uuid))
+
+
+@web.get("/scans/<uuid:scan_id>/progress")
+def scan_progress(scan_id):
+    """Render the polling page for one process-local job."""
+    stored = manager().get(str(scan_id))
+    if stored is not None:
+        return redirect(url_for("web.scan_result", scan_id=scan_id))
+    job = manager().job(str(scan_id))
+    if job is None:
+        abort(404)
+    return render_template("progress.html", job=job)
+
+
+@web.get("/scans/<uuid:scan_id>/status")
+def scan_status(scan_id):
+    """Return bounded internal progress state for the polling page."""
+    job = manager().job(str(scan_id))
+    if job is None:
+        if manager().get(str(scan_id)) is not None:
+            return jsonify({"scan_uuid": str(scan_id), "status": "complete",
+                            "completed": True, "progress_percent": 100,
+                            "result_url": url_for("web.scan_result", scan_id=scan_id)})
+        abort(404)
+    payload = job.to_dict()
+    if job.result_available:
+        payload["result_url"] = url_for("web.scan_result", scan_id=scan_id)
+    return jsonify(redact_sensitive(payload))
 
 
 @web.get("/scans/<uuid:scan_id>")
@@ -68,7 +109,37 @@ def scan_result(scan_id):
         abort(404)
     result = _normalise_result(redact_sensitive(stored.result))
     return render_template("result.html", scan=stored, result=result,
-                           services=_services(result), http_rows=_http_rows(result))
+                           services=_services(result), http_rows=_http_rows(result),
+                           expiry_label=manager().expiry_label(stored))
+
+
+@web.post("/scans/<uuid:scan_id>/save")
+def save_scan(scan_id):
+    """Idempotently promote a temporary assessment to saved storage."""
+    stored = manager().save(str(scan_id))
+    if stored is None:
+        abort(404)
+    flash("Assessment saved.", "success")
+    return redirect(url_for("web.scan_result", scan_id=stored.scan_id))
+
+
+@web.post("/scans/<uuid:scan_id>/reports/regenerate")
+def regenerate_reports(scan_id):
+    """Regenerate reports only for an explicitly saved assessment."""
+    stored = manager().regenerate_reports(str(scan_id))
+    if stored is None:
+        abort(404)
+    flash("Reports regenerated.", "success")
+    return redirect(url_for("web.scan_result", scan_id=stored.scan_id))
+
+
+@web.post("/scans/<uuid:scan_id>/delete")
+def delete_scan(scan_id):
+    """Explicitly remove one temporary or saved assessment."""
+    if not manager().delete(str(scan_id)):
+        abort(404)
+    flash("Assessment deleted.", "success")
+    return redirect(url_for("web.dashboard"))
 
 
 @web.get("/scans/<uuid:scan_id>/reports/<report_format>")
@@ -81,10 +152,42 @@ def download_report(scan_id, report_format: str):
     if not recorded:
         abort(404)
     candidate = Path(recorded).resolve()
-    allowed_root = (manager().report_dir / stored.scan_id).resolve()
+    allowed_root = (manager().store.saved_root / stored.scan_id / "reports").resolve()
     if candidate.parent != allowed_root or not candidate.is_file():
         abort(404)
     return send_file(candidate, as_attachment=True, download_name=candidate.name)
+
+
+def _scan_row(scan) -> dict[str, Any]:
+    result = scan.result if isinstance(scan.result, Mapping) else {}
+    summary = result.get("summary", {}) if isinstance(result.get("summary"), Mapping) else {}
+    services = _services(result)
+    traffic = result.get("traffic_assessments", [])
+    return {
+        "scan": scan,
+        "target": scan.metadata.get("target", result.get("scan_target", "unknown")),
+        "completed_at": scan.metadata.get("completed_at", "unknown"),
+        "services": len(services),
+        "findings": summary.get("total_findings", len(result.get("findings", []))),
+        "vulnerabilities": summary.get("total_vulnerabilities", len(result.get("vulnerabilities", []))),
+        "correlations": summary.get("total_correlations", len(result.get("correlations", []))),
+        "traffic": str(result.get("traffic_status", {}).get("status_label", "Not requested"))
+                   if isinstance(result.get("traffic_status"), Mapping) else
+                   ("Captured" if isinstance(traffic, list) and traffic else "Not requested"),
+        "status": "Complete",
+        "storage_state": scan.storage_state,
+        "expiry": manager().expiry_label(scan),
+    }
+
+
+def _job_row(job) -> dict[str, Any]:
+    return {
+        "scan": None, "scan_id": job.scan_uuid, "target": job.target,
+        "completed_at": job.started_at, "services": "—", "findings": "—",
+        "vulnerabilities": "—", "correlations": "—", "traffic": "Pending",
+        "storage_state": "pending", "expiry": "Not applicable",
+        "status": job.status.title(), "progress": job.progress_percent,
+    }
 
 
 def _services(result: Mapping[str, Any]) -> list[Mapping[str, Any]]:
@@ -138,4 +241,8 @@ def _normalise_result(value: Any) -> dict[str, Any]:
         result["summary"] = {}
     if not isinstance(result.get("intelligence_status"), Mapping):
         result["intelligence_status"] = {}
+    result["traffic_status"] = build_traffic_status(
+        result.get("traffic_source"), result["traffic_assessments"],
+        result["findings"], result["correlations"],
+    ).to_dict()
     return result

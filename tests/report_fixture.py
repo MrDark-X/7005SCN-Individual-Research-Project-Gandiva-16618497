@@ -27,7 +27,9 @@ def sample_result():
                                  "dst_port": 80, "evidence_type": "http_basic_auth",
                                  "username_present": True, "password_present": True,
                                  "password": "password-secret", "tls_version": ""}],
-        "traffic_source": {"mode": "offline", "source_file": "capture.pcapng"},
+        "traffic_source": {"mode": "live", "source_file": "capture.pcapng",
+                           "capture_duration_seconds": 12.5, "packets_captured": 1,
+                           "packets_analyzed": 1, "protocols": ["http"]},
         "findings": [
             {"finding_id": "GDV-WEB-003", "title": "Missing CSP", "description": "Hardening issue",
              "target": "host.test", "port": 443, "protocol": "https", "severity": "medium",

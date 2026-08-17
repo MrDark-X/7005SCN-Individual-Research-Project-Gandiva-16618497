@@ -1,4 +1,6 @@
-# Project Gandiva Web UI v1
+# Project Gandiva Web UI v1.1
+
+Project Gandiva was developed by **Yaswanth Surya Chalamalasetty**.
 
 ## Development listener security warning
 
@@ -12,6 +14,36 @@ releases should add authentication, HTTPS/TLS termination, access control, and
 safer user-configurable bind behavior.
 
 ## Environment and commands
+
+For a packaged Linux installation, start the service with `sudo systemctl start
+gandiva` or run `gandiva web`. The installed listener and persistent paths are
+configured in `/etc/gandiva/gandiva.env`; see `linux-installation.md`.
+The UI may display only provider availability/configuration state. NVD API keys
+remain root-managed through the installer or `sudo gandiva config set
+nvd-api-key` and are never accepted or rendered by the unauthenticated UI.
+
+## Assessment retention
+
+Every completed Web UI assessment is temporary by default. Redacted assessment
+data and explicit UTC metadata are stored at
+`/var/lib/gandiva/temporary-scans/<scan-uuid>/` for 24 hours from completion.
+Expiry uses `metadata.json`, not filesystem modification times. Cleanup runs at
+application startup, dashboard/New Scan access, and assessment/save operations;
+it does not depend on browser-close events, cookies, JavaScript unload handlers,
+or a scheduler.
+
+**Save Result** atomically promotes an assessment to
+`/var/lib/gandiva/saved-scans/<scan-uuid>/` and generates its persistent HTML,
+Markdown, and CSV reports. Saved assessments have no automatic expiry and
+remain until explicitly deleted. They survive browser closure, service restart,
+system reboot, and reinstall when `/var/lib/gandiva` is preserved. Temporary
+results similarly survive restarts until expiry. Raw live-capture PCAP files are
+discarded after analysis and are not retained by default.
+
+This filesystem-backed history is not SQLite/M8 and provides no multi-user
+transaction model. Malformed entries are logged and retained conservatively.
+
+The commands below describe source/development execution.
 
 Activate the project environment:
 
@@ -75,8 +107,9 @@ The following sequence reflects the current implementation in
    non-fatally; provider status remains visible when enrichment is unavailable.
 8. `TlsClient` assesses Nmap-discovered TLS endpoints and the TLS rules analyse
    the resulting evidence.
-9. `assess_traffic()` runs only when `--pcap` or `--capture-interface` requests
-   optional TShark analysis; otherwise it returns an empty traffic result.
+9. For live capture, the bounded capture session starts before Nmap, stops when
+   active assessment completes (or at its duration limit), and is then passed
+   to the existing TShark analysis path. Offline PCAP analysis remains optional.
 10. Network, web, TLS, and redacted traffic findings join the static finding
     list. Dynamic vulnerabilities remain a separate collection and summary.
 11. `correlate_assessment()` evaluates endpoint-aligned correlations after all
@@ -98,33 +131,39 @@ CLI parsing → target validation → discover_target()
 ## Verified Web UI execution workflow
 
 The browser posts the new-scan form to Flask. The route delegates to
-`ScanManager.run()`, which validates the target and calls the same
+`ScanManager.start()`, which validates the target, queues a serialized
+process-local job, and redirects to its progress page. That page polls a small
+internal status endpoint once per second. Real callbacks from the canonical
+scanner advance a green stage-based bar; disabled optional stages are skipped.
+The worker calls the same
 `gandiva.core.scanner.discover_target()` function used by the CLI. It redacts the
-completed result, invokes the existing `ReportBuilder` for HTML, Markdown, and
-CSV, and retains at most ten completed results in process memory. Flask then
+completed result and stores its redacted representation for 24 hours. Saving a
+result invokes the existing `ReportBuilder` for HTML, Markdown, and CSV. Flask then
 renders the unified services, findings, vulnerabilities, correlations, HTTP, TLS, traffic, and
 report links through escaped Jinja templates.
 
 ```text
-Browser → Flask route → ScanManager → validate_target() → discover_target()
+Browser → Flask route → ScanManager queue → progress/status page
+→ validate_target() → discover_target()
 → Nmap / network checks / HTTP / endpoint probes / intelligence / TLS
 → optional TShark → findings → correlations → ReportBuilder → result pages
 ```
 
-The CLI and Web UI therefore reuse the same scanner/core function. Web UI v1
-does not expose PCAP/live-capture inputs, so its current form invokes the shared
-scanner without traffic options; the core's optional TShark path remains
-available to the CLI.
+The CLI and Web UI therefore reuse the same scanner/core function. Web UI v1.1
+offers an explicit, default-off live-capture control with a bounded duration and
+interface. Capture failures are non-fatal and raw captures are always discarded.
+The dashboard can search and sort retained history and filter temporary/saved
+results. Saved results can regenerate reports on demand; temporary results do
+not persist report files.
 
 ## Current limitations
 
-- Synchronous scans keep the HTTP request open until assessment completes.
-- Web UI v1 serializes scans in its process; concurrent/background execution is
-  intentionally deferred.
-- The latest ten scans are process-local and disappear on restart.
-- Generated XML/JSON/report files remain in their configured output directories
-  even after a scan leaves the in-memory UI history; lifecycle cleanup is an
-  operator responsibility in Web UI v1.
+- Progress jobs are process-local; an in-flight job is not recoverable after a
+  Web UI process restart. Completed temporary and saved results remain on disk.
+- Web UI v1.1 serializes background scans; additional submissions remain queued.
+- Unsaved results expire after 24 hours; saved results require explicit deletion.
+- Live capture is limited by the configured duration and may end before a very
+  long active assessment completes.
 - There is no authentication, TLS termination, access control, scheduler,
   database persistence, REST API, or multi-user isolation.
 - Bootstrap and Chart.js are loaded from their CDNs; Gandiva-specific assets are

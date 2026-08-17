@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import csv
+from datetime import datetime, timezone
 from io import StringIO
 import tempfile
 import unittest
@@ -11,7 +12,7 @@ from gandiva.reporting.html_report import render_html
 from gandiva.reporting.markdown_report import render_markdown
 from gandiva.reporting.report_builder import ReportBuilder
 from gandiva.web.app import create_app
-from gandiva.web.scan_manager import ScanManager, StoredScan
+from gandiva.web.scan_manager import ScanManager
 from tests.report_fixture import sample_result
 
 
@@ -64,8 +65,9 @@ class V21PresentationTests(unittest.TestCase):
     def test_web_ui_has_vulnerability_tab_scope_and_provider_status(self):
         with tempfile.TemporaryDirectory() as directory:
             manager = ScanManager(report_dir=Path(directory))
-            stored = StoredScan("00000000-0000-0000-0000-000000000001", vulnerable_result(), {}, {})
-            manager._scans[stored.scan_id] = stored
+            now = datetime.now(timezone.utc)
+            stored = manager.store.create("00000000-0000-0000-0000-000000000001",
+                                          vulnerable_result(), started_at=now, completed_at=now)
             app = create_app({"TESTING": True, "GANDIVA_SCAN_MANAGER": manager})
             page = app.test_client().get(f"/scans/{stored.scan_id}")
         self.assertEqual(page.status_code, 200)
@@ -83,8 +85,9 @@ class V21PresentationTests(unittest.TestCase):
         self.assertTrue(all("CVE-2026-0001" in output for output in renderings))
         with tempfile.TemporaryDirectory() as directory:
             manager = ScanManager(report_dir=Path(directory))
-            stored = StoredScan("00000000-0000-0000-0000-000000000002", result, {}, {})
-            manager._scans[stored.scan_id] = stored
+            now = datetime.now(timezone.utc)
+            stored = manager.store.create("00000000-0000-0000-0000-000000000002",
+                                          result, started_at=now, completed_at=now)
             app = create_app({"TESTING": True, "GANDIVA_SCAN_MANAGER": manager})
             page = app.test_client().get(f"/scans/{stored.scan_id}")
         self.assertEqual(page.status_code, 200)

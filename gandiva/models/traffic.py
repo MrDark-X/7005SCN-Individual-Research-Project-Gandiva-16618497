@@ -55,6 +55,17 @@ class TrafficSource:
     source_file: str
     capture_interface: str = ""
     capture_seconds: int | None = None
+    capture_started_at: str | None = None
+    capture_stopped_at: str | None = None
+    capture_duration_seconds: float | None = None
+    packets_captured: int | None = None
+    packets_analyzed: int | None = None
+    observed_protocols: tuple[str, ...] = ()
+    protocols: tuple[str, ...] = ()  # Backward-compatible alias.
+    capture_tool: str | None = None
+    capture_status: str = "not_applicable"
+    analysis_status: str = "unknown"
+    capture_error: str | None = None
     error: str | None = None
 
     def to_dict(self) -> dict[str, Any]:

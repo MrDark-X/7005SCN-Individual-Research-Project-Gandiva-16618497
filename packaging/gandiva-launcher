@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+unset PYTHONHOME PYTHONPATH VIRTUAL_ENV
+export PYTHONNOUSERSITE=1
+export PYTHONDONTWRITEBYTECODE=1
+exec /opt/gandiva/runtime/bin/python -I -B -c \
+  'import sys; sys.path.insert(0, "/opt/gandiva/app"); from gandiva.launcher import main; raise SystemExit(main(sys.argv[1:]))' \
+  "$@"

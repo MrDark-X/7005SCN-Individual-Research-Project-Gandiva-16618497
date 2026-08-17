@@ -55,11 +55,24 @@ def assess_traffic(
             reset_threshold=reset_threshold,
             syn_port_threshold=syn_port_threshold,
         )
+        protocols = tuple(sorted({
+            item.application_protocol or item.transport_protocol
+            for item in evidence
+            if item.application_protocol or item.transport_protocol
+        }))
+        packets_captured = sum(1 for line in output.packet_fields.splitlines() if line.strip())
+        packets_analyzed = len({item.frame_number for item in evidence if item.frame_number is not None})
         source = TrafficSource(
             mode=mode,
             source_file=str(source_file),
             capture_interface=interface,
             capture_seconds=capture_seconds if mode == "live" else None,
+            packets_captured=packets_captured,
+            packets_analyzed=packets_analyzed,
+            observed_protocols=protocols,
+            protocols=protocols,
+            capture_status="completed" if mode == "live" else "not_applicable",
+            analysis_status="completed",
         )
         return TrafficAssessmentResult(
             assessments=redact_sensitive(
@@ -69,13 +82,16 @@ def assess_traffic(
             source=redact_sensitive(source.to_dict()),
         )
     except (TsharkError, TsharkParseError, ValueError) as exc:
-        diagnostic = str(redact_sensitive({"error": str(exc)})["error"])
+        diagnostic = " ".join(str(redact_sensitive({"error": str(exc)})["error"]).split())[:300]
         LOGGER.warning("Passive traffic analysis failed: %s", diagnostic)
         source = TrafficSource(
             mode=mode,
             source_file=str(source_file),
             capture_interface=interface,
             capture_seconds=capture_seconds if mode == "live" else None,
+            capture_status="failed" if mode == "live" else "not_applicable",
+            analysis_status="failed",
+            capture_error=diagnostic if mode == "live" else None,
             error=diagnostic,
         )
         return TrafficAssessmentResult(

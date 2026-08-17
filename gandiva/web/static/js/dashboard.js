@@ -31,4 +31,23 @@ document.addEventListener('DOMContentLoaded', () => {
     row.classList.toggle('d-none', !(matchSeverity && matchConfidence && matchPriority && matchKev && matchExploit && matchText));
   });
   [vulnerabilitySeverity,vulnerabilityConfidence,vulnerabilityPriority,vulnerabilityKev,vulnerabilityExploit,vulnerabilitySearch].filter(Boolean).forEach(element => element.addEventListener(element.tagName === 'INPUT' ? 'input' : 'change', filterVulnerabilities));
+  const historySearch = document.getElementById('historySearch');
+  const historyStorage = document.getElementById('historyStorage');
+  const historySort = document.getElementById('historySort');
+  const historyBody = document.getElementById('historyRows');
+  const updateHistory = () => {
+    if (!historyBody) return;
+    const rows = [...historyBody.querySelectorAll('.history-row')];
+    rows.forEach(row => row.classList.toggle('d-none',
+      Boolean((historySearch.value && !row.dataset.target.includes(historySearch.value.toLowerCase())) ||
+              (historyStorage.value && row.dataset.storage !== historyStorage.value))));
+    const [key, direction] = historySort.value.split('-');
+    rows.sort((a,b) => {
+      const av = key === 'target' ? a.dataset.target : a.dataset.completed;
+      const bv = key === 'target' ? b.dataset.target : b.dataset.completed;
+      return av.localeCompare(bv) * (direction === 'desc' ? -1 : 1);
+    }).forEach(row => historyBody.appendChild(row));
+  };
+  [historySearch,historyStorage].filter(Boolean).forEach(element => element.addEventListener(element.tagName === 'INPUT' ? 'input' : 'change', updateHistory));
+  if (historySort) historySort.addEventListener('change', updateHistory);
 });

@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Scan Progress · Gandiva{% endblock %}
+{% block heading %}Assessment Progress{% endblock %}
+{% block content %}
+<div class="panel scan-progress" id="scanProgress" data-status-url="{{ url_for('web.scan_status', scan_id=job.scan_uuid) }}" data-started-at="{{ job.started_at }}">
+  <h2 class="h4" id="progressHeading">{% if job.status == 'queued' %}Scan queued{% else %}Scanning {{ job.target }}…{% endif %}</h2>
+  <div class="progress gandiva-progress mt-4" role="progressbar" aria-label="Assessment progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ job.progress_percent }}">
+    <div class="progress-bar bg-success" id="progressBar" style="width: {{ job.progress_percent }}%">{{ job.progress_percent }}%</div>
+  </div>
+  <div class="row g-3 mt-3"><div class="col-md-6"><span class="label">Current stage</span><div id="progressStage">{{ job.message }}</div></div><div class="col-md-6"><span class="label">Elapsed</span><div id="progressElapsed">00:00</div></div></div>
+  <div class="alert alert-danger d-none mt-4" id="progressFailure"><strong>Scan failed</strong><div id="progressError"></div><a class="btn btn-outline-light mt-3" href="{{ url_for('web.dashboard') }}">Return to Dashboard</a></div>
+</div>
+<script src="{{ url_for('static', filename='js/progress.js') }}"></script>
+{% endblock %}

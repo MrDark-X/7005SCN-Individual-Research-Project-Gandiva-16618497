@@ -19,7 +19,22 @@
   <div class="col-lg-7"><div class="panel h-100"><h2 class="h5">Latest assessment</h2><p class="text-secondary">Review the most recent unified result, evidence, correlations, and generated reports.</p><a class="btn btn-primary" href="{{ url_for('web.scan_result', scan_id=stats.latest.scan_id) }}">Open result</a></div></div>
   <div class="col-lg-5"><div class="panel"><canvas id="severityChart" height="210" data-critical="{{ stats.severity.critical }}" data-high="{{ stats.severity.high }}" data-medium="{{ stats.severity.medium }}" data-low="{{ stats.severity.low }}" data-informational="{{ stats.severity.informational }}"></canvas></div></div>
 </div>
+{% endif %}
+{% if scan_rows %}
+<div class="panel mt-4 table-responsive">
+  <h2 class="h5">Recent Assessments</h2>
+  <div class="row g-2 mb-3"><div class="col-md-5"><input id="historySearch" class="form-control" placeholder="Search history by target"></div><div class="col-md-3"><select id="historyStorage" class="form-select"><option value="">Temporary and saved</option><option value="temporary">Temporary</option><option value="saved">Saved</option></select></div><div class="col-md-4"><select id="historySort" class="form-select"><option value="date-desc">Newest first</option><option value="date-asc">Oldest first</option><option value="target-asc">Target A–Z</option><option value="target-desc">Target Z–A</option></select></div></div>
+  <table class="table table-dark align-middle"><thead><tr><th>Target</th><th>Status</th><th>Timestamp</th><th>Services</th><th>Findings</th><th>Vulnerabilities</th><th>Correlations</th><th>Traffic</th><th>Storage</th><th>Expiry</th><th>Actions</th></tr></thead><tbody id="historyRows">
+  {% for row in scan_rows %}<tr class="history-row" data-target="{{ row.target|lower }}" data-completed="{{ row.completed_at }}" data-storage="{{ row.storage_state }}">
+    <td>{{ row.target }}</td><td>{{ row.status }}{% if row.progress is defined %} · {{ row.progress }}%{% endif %}</td><td>{{ row.completed_at }}</td><td>{{ row.services }}</td><td>{{ row.findings }}</td><td>{{ row.vulnerabilities }}</td><td>{{ row.correlations }}</td><td>{{ row.traffic }}</td>
+    <td><span class="badge {% if row.storage_state == 'saved' %}text-bg-success{% elif row.storage_state == 'temporary' %}text-bg-warning{% else %}text-bg-secondary{% endif %}">{{ row.storage_state|upper }}</span></td><td>{{ row.expiry }}</td>
+    <td><div class="d-flex gap-1 flex-wrap">{% if row.scan %}<a class="btn btn-sm btn-outline-light" href="{{ url_for('web.scan_result', scan_id=row.scan.scan_id) }}">Open Result</a>
+      {% if row.scan.storage_state != 'saved' %}<form method="post" action="{{ url_for('web.save_scan', scan_id=row.scan.scan_id) }}"><button class="btn btn-sm btn-outline-success">Save</button></form>{% endif %}
+      <form method="post" action="{{ url_for('web.delete_scan', scan_id=row.scan.scan_id) }}"><button class="btn btn-sm btn-outline-danger">Delete</button></form>{% else %}<a class="btn btn-sm btn-outline-light" href="{{ url_for('web.scan_progress', scan_id=row.scan_id) }}">View Progress</a>{% endif %}</div></td>
+  </tr>{% endfor %}
+  </tbody></table>
+</div>
 {% else %}
-<div class="empty-state panel text-center py-5"><h2 class="h4">No assessments completed</h2><p class="text-secondary">Start an authorised assessment to populate this process-local dashboard.</p><a class="btn btn-primary" href="{{ url_for('web.new_scan') }}">Start assessment</a></div>
+<div class="empty-state panel text-center py-5"><h2 class="h4">No assessments completed</h2><p class="text-secondary">Start an authorised assessment. Unsaved results remain available for 24 hours.</p><a class="btn btn-primary" href="{{ url_for('web.new_scan') }}">Start assessment</a></div>
 {% endif %}
 {% endblock %}

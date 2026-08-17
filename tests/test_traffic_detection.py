@@ -220,6 +220,62 @@ class TrafficDetectionTests(unittest.TestCase):
         self.assertTrue(result["hosts"])
         self.assertIn("not found", result["traffic_source"]["error"])
 
+    @patch("gandiva.core.scanner.assess_traffic", return_value=TrafficAssessmentResult(
+        assessments=[], findings=[], source={"mode": "offline", "packets_captured": 0,
+                                             "packets_analyzed": 0, "protocols": ()}))
+    def test_live_capture_spans_nmap_and_is_always_cleaned(self, traffic) -> None:
+        events = []
+        with tempfile.TemporaryDirectory() as directory:
+            capture_file = Path(directory) / "capture.pcapng"
+            capture_file.write_bytes(b"pcap")
+
+            class Session:
+                interface = "eth0"
+                duration = 1.25
+                error = None
+
+                def __init__(self, *_args): pass
+                def start(self): events.append("capture-start"); return True
+                def stop(self): events.append("capture-stop"); return capture_file
+                def cleanup(self): events.append("capture-cleanup"); capture_file.unlink(missing_ok=True)
+
+            def nmap(*_args, **_kwargs):
+                events.append("nmap")
+                return NMAP_XML
+
+            with patch("gandiva.core.scanner.LiveCaptureSession", Session), \
+                    patch("gandiva.core.scanner.NmapRunner.run", side_effect=nmap):
+                result = discover_target(
+                    "192.0.2.10", output_dir=Path(directory) / "nmap",
+                    traffic_output_dir=Path(directory) / "traffic",
+                    capture_interface="eth0", capture_seconds=10,
+                    enable_vulnerability_intelligence=False,
+                )
+        self.assertLess(events.index("capture-start"), events.index("nmap"))
+        self.assertLess(events.index("nmap"), events.index("capture-stop"))
+        self.assertEqual(events[-1], "capture-cleanup")
+        self.assertFalse(capture_file.exists())
+        self.assertEqual(result["traffic_source"]["mode"], "live")
+        self.assertEqual(result["traffic_source"]["capture_duration_seconds"], 1.25)
+        traffic.assert_called_once()
+
+    def test_unavailable_live_capture_is_nonfatal(self) -> None:
+        class UnavailableSession:
+            error = "Traffic capture unavailable: permission denied"
+            def __init__(self, *_args): pass
+            def start(self): return False
+            def cleanup(self): pass
+
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("gandiva.core.scanner.LiveCaptureSession", UnavailableSession), \
+                patch("gandiva.core.scanner.NmapRunner.run", return_value=NMAP_XML):
+            result = discover_target(
+                "192.0.2.10", output_dir=Path(directory),
+                capture_interface="eth0", enable_vulnerability_intelligence=False,
+            )
+        self.assertTrue(result["hosts"])
+        self.assertIn("unavailable", result["traffic_source"]["error"].lower())
+
     @patch(
         "gandiva.core.scanner.assess_traffic",
         return_value=TrafficAssessmentResult(

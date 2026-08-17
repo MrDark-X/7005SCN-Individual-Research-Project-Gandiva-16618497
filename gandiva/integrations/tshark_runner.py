@@ -5,7 +5,9 @@ from datetime import datetime, timezone
 import logging
 from pathlib import Path
 import re
+import shutil
 import subprocess
+from threading import Timer
 import time
 from typing import Final
 
@@ -146,6 +148,7 @@ class TsharkRunner:
             )
         return output_file
 
+
     def _frame_numbers(
         self, base: list[str], display_filter: str, deadline: float
     ) -> list[str]:
@@ -229,6 +232,99 @@ class TsharkRunner:
                 f"TShark exited with status {completed.returncode}: {detail}"
             )
         return completed.stdout
+
+
+class LiveCaptureSession:
+    """Bounded, non-shell packet capture spanning the active assessment."""
+
+    def __init__(self, interface: str, seconds: int, output_dir: Path) -> None:
+        self.interface = interface.strip()
+        self.seconds = seconds
+        self.output_dir = output_dir
+        self.output_file: Path | None = None
+        self.error: str | None = None
+        self.started_at: float | None = None
+        self.duration: float | None = None
+        self.capture_tool: str | None = None
+        self.capture_started_at: str | None = None
+        self.capture_stopped_at: str | None = None
+        self._process: subprocess.Popen[bytes] | None = None
+        self._timer: Timer | None = None
+
+    def start(self) -> bool:
+        if not self.interface or not 1 <= self.seconds <= MAX_CAPTURE_SECONDS:
+            self.error = "Traffic capture unavailable: invalid interface or duration."
+            return False
+        executable = next((name for name in ("dumpcap", "tcpdump", "tshark")
+                           if shutil.which(name)), None)
+        if executable is None:
+            self.error = "Traffic capture unavailable: dumpcap, tcpdump, and tshark were not found."
+            return False
+        self.capture_tool = executable
+        try:
+            self.output_dir.mkdir(parents=True, exist_ok=True)
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+            self.output_file = self.output_dir / f"capture_{stamp}.pcapng"
+            arguments = ([executable, "-i", self.interface, "-w", str(self.output_file)]
+                         if executable == "tcpdump" else
+                         [executable, "-i", self.interface, "-a",
+                          f"duration:{self.seconds}", "-w", str(self.output_file)])
+            self._process = subprocess.Popen(
+                arguments, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                shell=False,
+            )
+            self.started_at = time.monotonic()
+            self.capture_started_at = datetime.now(timezone.utc).isoformat()
+            self._timer = Timer(self.seconds, self._terminate)
+            self._timer.daemon = True
+            self._timer.start()
+            return True
+        except (OSError, PermissionError) as exc:
+            self.error = f"Traffic capture unavailable: {_safe_diagnostic(str(exc))}"
+            self._process = None
+            return False
+
+    def stop(self) -> Path | None:
+        if self._timer is not None:
+            self._timer.cancel()
+        process = self._process
+        if process is not None and process.poll() is None:
+            self._terminate()
+        if process is not None:
+            try:
+                _, stderr = process.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                _, stderr = process.communicate(timeout=2)
+            if process.returncode not in (0, -2, -15) and not self.error:
+                self.error = "Traffic capture unavailable: " + _safe_diagnostic(
+                    (stderr or b"").decode("utf-8", errors="replace")
+                )
+        if self.started_at is not None:
+            self.duration = max(0.0, time.monotonic() - self.started_at)
+            self.capture_stopped_at = datetime.now(timezone.utc).isoformat()
+        if (self.output_file is None or not self.output_file.is_file()
+                or self.output_file.stat().st_size == 0):
+            if not self.error:
+                self.error = "Traffic capture unavailable: no capture file was produced."
+            return None
+        return self.output_file
+
+    def cleanup(self) -> None:
+        self.stop()
+        if self.output_file is not None:
+            try:
+                self.output_file.unlink(missing_ok=True)
+            except OSError:
+                LOGGER.warning("Could not remove temporary live capture %s", self.output_file)
+
+    def _terminate(self) -> None:
+        process = self._process
+        if process is not None and process.poll() is None:
+            try:
+                process.terminate()
+            except OSError:
+                pass
 
 
 def _safe_diagnostic(value: str) -> str:

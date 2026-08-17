@@ -4,9 +4,11 @@ import argparse
 from collections.abc import Sequence
 import json
 import logging
+import os
 from pathlib import Path
 import sys
 
+from gandiva import DETECTION_MATRIX_VERSION
 from gandiva.core.scanner import discover_target
 from gandiva.core.target import InvalidTargetError
 from gandiva.integrations.nmap_parser import NmapParseError
@@ -19,7 +21,7 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the Gandiva command-line argument parser."""
     parser = argparse.ArgumentParser(
         description=(
-            "Project Gandiva Detection Matrix v2.1: integrated active, passive, "
+            f"Project Gandiva Detection Matrix v{DETECTION_MATRIX_VERSION}: integrated active, passive, "
             "correlation, and reporting assessment."
         )
     )
@@ -33,7 +35,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path("outputs/nmap"),
+        default=Path(os.getenv("GANDIVA_OUTPUT_DIR", "outputs/nmap")),
         help="directory for XML and JSON output (default: outputs/nmap)",
     )
     parser.add_argument(
@@ -52,7 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--report-dir",
         type=Path,
-        default=Path("outputs/reports"),
+        default=Path(os.getenv("GANDIVA_REPORT_DIR", "outputs/reports")),
         help="directory for human-readable reports (default: outputs/reports)",
     )
     parser.add_argument(
@@ -103,6 +105,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--pcap",
         type=Path,
         help="analyse an existing PCAP or PCAPNG file",
+    )
+    parser.add_argument(
+        "--traffic-output-dir",
+        type=Path,
+        default=Path(os.getenv("GANDIVA_TRAFFIC_DIR", "outputs/traffic")),
+        help="directory for bounded live-capture files (default: outputs/traffic)",
     )
     traffic_source.add_argument(
         "--capture-interface",
@@ -185,6 +193,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             pcap=args.pcap,
             capture_interface=args.capture_interface,
             capture_seconds=args.capture_seconds,
+            traffic_output_dir=args.traffic_output_dir,
             traffic_reset_threshold=args.traffic_reset_threshold,
             traffic_syn_port_threshold=args.traffic_syn_port_threshold,
             network_check_timeout=args.network_check_timeout,

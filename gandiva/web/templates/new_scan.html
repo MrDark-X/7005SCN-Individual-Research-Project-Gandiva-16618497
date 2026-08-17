@@ -20,8 +20,19 @@
       <div class="col-sm form-check ms-3"><input class="form-check-input" type="checkbox" name="enable_epss" id="enable_epss"><label for="enable_epss">EPSS (provider optional)</label></div></div>
       <div class="form-text">NVD_API_KEY is read from the server environment. Provider failure never aborts an assessment.</div>
     </fieldset>
+    <fieldset class="mt-4"><legend class="h6">Optional live traffic capture</legend>
+      <div class="form-check mb-2"><input class="form-check-input" type="checkbox" id="capture_live_traffic" name="capture_live_traffic"><label class="form-check-label" for="capture_live_traffic">Capture live traffic</label></div>
+      <label class="form-label" for="capture_interface">Capture interface</label>
+      <input class="form-control" id="capture_interface" name="capture_interface" placeholder="For example: eth0" autocomplete="off" disabled>
+      <label class="form-label mt-2" for="capture_seconds">Capture duration (seconds)</label>
+      <input class="form-control" type="number" min="1" max="300" value="30" id="capture_seconds" name="capture_seconds" disabled>
+      <div class="form-text">Default off. Capture starts before Nmap, is bounded to 300 seconds, and its raw PCAP is deleted after analysis even when analysis fails.</div>
+    </fieldset>
     <button class="btn btn-primary mt-4" type="submit" id="scanSubmit">Start Assessment</button>
     <span class="ms-3 text-secondary d-none" id="scanRunning">Assessment running…</span>
   </form>
 </div>
+<script>
+(() => { const enabled=document.getElementById('capture_live_traffic'); const fields=['capture_interface','capture_seconds'].map(id=>document.getElementById(id)); enabled.addEventListener('change',()=>fields.forEach(field=>field.disabled=!enabled.checked)); })();
+</script>
 {% endblock %}

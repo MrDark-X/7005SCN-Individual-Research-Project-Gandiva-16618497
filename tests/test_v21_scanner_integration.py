@@ -35,6 +35,8 @@ class ScannerV21IntegrationTests(unittest.TestCase):
         self.assertEqual(admin["internet_exposure"], "not_confirmed")
         self.assertNotIn("vulnerable", admin["description"].lower())
         self.assertNotIn("internet exposed", admin["description"].lower())
+        from gandiva import AUTHOR
+        self.assertEqual(result["application_metadata"]["developed_by"], AUTHOR)
 
     @patch("gandiva.core.scanner.NmapRunner.run", return_value=SSH_XML)
     def test_intelligence_engine_failure_never_loses_scan(self, _run):
